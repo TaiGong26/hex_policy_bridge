@@ -19,52 +19,52 @@ from .ros_device_base import RosDeviceBase
 
 CROP_MODES = ("cover", "resize")
 _KEY_COLOR = "color_topic"
-_KEY_DEPTH = "depth_topic"
-
-
-def _copy_camera(observation: CameraObservation) -> CameraObservation:
-    """Copy one camera observation so no buffer is shared with the cache.
-
-    Args:
-        observation (CameraObservation): Observation returned earlier.
-
-    Returns:
-        CameraObservation: Deep copy of it.
-    """
-    depth = observation.depth
-    return CameraObservation(
-        rgb=_copy_image(image=observation.rgb),
-        depth=None if depth is None else _copy_image(image=depth))
-
-
-def _copy_image(image: ImageFrame) -> ImageFrame:
-    """Copy one image frame including its pixel buffer.
-
-    Args:
-        image (ImageFrame): Frame to copy.
-
-    Returns:
-        ImageFrame: Frame with its own buffer.
-    """
-    return ImageFrame(
-        ts_ns=image.ts_ns,
-        encoding=image.encoding,
-        width=image.width,
-        height=image.height,
-        data=image.data.copy())
 
 
 class CameraDevice(RosDeviceBase):
     """One colour camera with an optional depth stream.
 
-    The endpoints come from the device table: ``color_topic`` is required and
-    ``depth_topic`` may be declared as ``null``, which is how a camera without
-    a depth stream says so.
+    The endpoints come from the device table: ``color_topic`` is required.
+    Depth is not supported and its topic is rejected at init.
 
     Attributes:
         SUBSCRIBER_SPECS (dict): Entry key to message type and handler name.
         PUBLISHER_SPECS (dict): Empty, a camera only listens.
     """
+
+    @staticmethod
+    def __copy_camera(
+            observation: CameraObservation) -> CameraObservation:
+        """Copy one camera observation so no buffer is shared.
+
+        Args:
+            observation (CameraObservation): Observation returned earlier.
+
+        Returns:
+            CameraObservation: Deep copy of it.
+        """
+        depth = observation.depth
+        return CameraObservation(
+            rgb=CameraDevice.__copy_image(image=observation.rgb),
+            depth=None if depth is None
+            else CameraDevice.__copy_image(image=depth))
+
+    @staticmethod
+    def __copy_image(image: ImageFrame) -> ImageFrame:
+        """Copy one image frame including its pixel buffer.
+
+        Args:
+            image (ImageFrame): Frame to copy.
+
+        Returns:
+            ImageFrame: Frame with its own buffer.
+        """
+        return ImageFrame(
+            ts_ns=image.ts_ns,
+            encoding=image.encoding,
+            width=image.width,
+            height=image.height,
+            data=image.data.copy())
 
     SUBSCRIBER_SPECS = {
         _KEY_COLOR: (CompressedImage, "on_color_states"),
@@ -119,12 +119,12 @@ class CameraDevice(RosDeviceBase):
         
         ros_cfg = params.get("ros_cfg", {})
         subscribers = ros_cfg.get("subscribers", {})
-        depth_topic = subscribers.get(_KEY_DEPTH)
+        depth_topic = subscribers.get("depth_topic")
         if depth_topic:
             raise ValueError(
                 f"camera {name!r}: depth image not supported yet")
-        if _KEY_DEPTH in subscribers:
-            subscribers.pop(_KEY_DEPTH)
+        if "depth_topic" in subscribers:
+            subscribers.pop("depth_topic")
         self.__queues: dict[str, deque[tuple[int, CompressedImage]]] = {}
         self.__cached: tuple[int, CameraObservation] | None = None
         
@@ -187,7 +187,7 @@ class CameraDevice(RosDeviceBase):
             return None
         cached = self.__cached
         if cached is not None and cached[0] == stamp_ns:
-            return _copy_camera(observation=cached[1])
+            return self.__copy_camera(observation=cached[1])
         rgb_frame = self.__process_color(message=color_msg)
         if rgb_frame is None:
             return None
@@ -207,7 +207,7 @@ class CameraDevice(RosDeviceBase):
         #         depth_frame = self.__process_depth(message=depth_msg)
         observation = CameraObservation(rgb=rgb_frame, depth=None)
         self.__cached = (stamp_ns, observation)
-        return _copy_camera(observation=observation)
+        return self.__copy_camera(observation=observation)
 
     def __enqueue(self, stream: str, message: CompressedImage) -> None:
         """Insert one compressed image into the queue ordered by stamp.

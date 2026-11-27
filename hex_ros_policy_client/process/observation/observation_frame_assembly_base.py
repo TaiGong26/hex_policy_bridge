@@ -85,20 +85,18 @@ class ObservationFrameAssemblyBase(ABC):
     def push_obs(self, observation: dict) -> None:
         """Keep one observation so a later frame can be blended from it.
 
-        Every sample is copied on the way in, so a device that keeps writing
-        into its own buffers cannot change the kept history afterwards.
+        The device layer already returns independent copies from
+        ``get_obs``, so the history holds them directly without copying
+        again.
 
         Args:
             observation (dict): Output of ``Robot.read_obs()``, grouped under
                 ``camera`` and ``arm`` and keyed by device name.
         """
-        kept_observation: dict = {"camera": {}, "arm": {}}
-        for device_name, camera_sample in observation["camera"].items():
-            kept_observation["camera"][device_name] = _copy_camera(
-                camera_sample=camera_sample)
-        for device_name, arm_sample in observation["arm"].items():
-            kept_observation["arm"][device_name] = _copy_arm(
-                arm_sample=arm_sample)
+        kept_observation: dict = {
+            "camera": dict(observation["camera"]),
+            "arm": dict(observation["arm"]),
+        }
         self.__history.append(kept_observation)
 
     def reset(self) -> None:
@@ -152,8 +150,9 @@ class ObservationFrameAssemblyBase(ABC):
         )
         for device_name, camera_sample in latest_observation[
                 "camera"].items():
-            assembled_frame["camera"][device_name] = _copy_camera(
-                camera_sample=camera_sample)
+            assembled_frame["camera"][device_name] = (
+                _copy_camera_for_output(
+                    camera_sample=camera_sample))
         for device_name, arm_sample in latest_observation["arm"].items():
             if arm_sample is None or arm_sample.arm_state is None:
                 self._logger.logw(
@@ -261,10 +260,10 @@ def _blend_arm(bracketing_pair: tuple[ArmObservation, ArmObservation],
     )
 
 
-def _copy_camera(
+def _copy_camera_for_output(
         camera_sample: CameraObservation | None
 ) -> CameraObservation | None:
-    """Copy one camera sample so the frame owns its buffers.
+    """Copy one camera sample so the output frame owns its buffers.
 
     Args:
         camera_sample (CameraObservation | None): Sample kept in the history.
@@ -276,51 +275,14 @@ def _copy_camera(
     if camera_sample is None:
         return None
     return CameraObservation(
-        rgb=_copy_image(image=camera_sample.rgb),
+        rgb=_copy_image_for_output(image=camera_sample.rgb),
         depth=None if camera_sample.depth is None
-        else _copy_image(image=camera_sample.depth),
+        else _copy_image_for_output(image=camera_sample.depth),
     )
 
 
-def _copy_arm(arm_sample: ArmObservation | None) -> ArmObservation | None:
-    """Copy one arm sample so the history owns its arrays.
-
-    The end effector pose is shared, because it holds plain floats and no
-    array that a later write could reach.
-
-    Args:
-        arm_sample (ArmObservation | None): Sample of one arm.
-
-    Returns:
-        ArmObservation | None: Sample whose arrays are new, ``None`` when there
-        was no sample.
-    """
-    if arm_sample is None:
-        return None
-    arm_state = None
-    if arm_sample.arm_state is not None:
-        arm_state = ArmState(
-            arm_pos=arm_sample.arm_state.arm_pos.copy(),
-            arm_vel=arm_sample.arm_state.arm_vel.copy(),
-            arm_eff=arm_sample.arm_state.arm_eff.copy(),
-            ee_base=arm_sample.arm_state.ee_base,
-        )
-    grip_state = None
-    if arm_sample.grip_state is not None:
-        grip_state = GripState(
-            grip_pos=arm_sample.grip_state.grip_pos.copy(),
-            grip_vel=arm_sample.grip_state.grip_vel.copy(),
-            grip_eff=arm_sample.grip_state.grip_eff.copy(),
-        )
-    return ArmObservation(
-        stamp_ns=arm_sample.stamp_ns,
-        arm_state=arm_state,
-        grip_state=grip_state,
-    )
-
-
-def _copy_image(image: ImageFrame) -> ImageFrame:
-    """Copy one image so the frame owns its pixel buffer.
+def _copy_image_for_output(image: ImageFrame) -> ImageFrame:
+    """Copy one image so the output frame owns its pixel buffer.
 
     Args:
         image (ImageFrame): Image kept in the history.

@@ -44,30 +44,6 @@ _KEY_STATE = "state_topic"
 _KEY_CTRL = "ctrl_topic"
 
 
-def _copy_arm(observation: ArmObservation) -> ArmObservation:
-    """Copy one arm observation so no array is shared with the cache.
-
-    Args:
-        observation (ArmObservation): Observation returned earlier.
-
-    Returns:
-        ArmObservation: Copy carrying its own arrays.
-    """
-    arm = observation.arm_state
-    grip = observation.grip_state
-    return ArmObservation(
-        stamp_ns=observation.stamp_ns,
-        arm_state=None if arm is None else ArmState(
-            arm_pos=arm.arm_pos.copy(),
-            arm_vel=arm.arm_vel.copy(),
-            arm_eff=arm.arm_eff.copy(),
-            ee_base=arm.ee_base),
-        grip_state=None if grip is None else GripState(
-            grip_pos=grip.grip_pos.copy(),
-            grip_vel=grip.grip_vel.copy(),
-            grip_eff=grip.grip_eff.copy()))
-
-
 class HexArmDevice(RosDeviceBase):
     """Arm and gripper device connected to ROS manipulation topics.
 
@@ -80,6 +56,31 @@ class HexArmDevice(RosDeviceBase):
         PUBLISHER_SPECS (dict): Entry key to message type.
         REQUIRED_KEYS (tuple): Required top-level table keys.
     """
+
+    @staticmethod
+    def __copy_arm(
+            observation: ArmObservation) -> ArmObservation:
+        """Copy one arm observation so no array is shared with the cache.
+
+        Args:
+            observation (ArmObservation): Observation returned earlier.
+
+        Returns:
+            ArmObservation: Copy carrying its own arrays.
+        """
+        arm = observation.arm_state
+        grip = observation.grip_state
+        return ArmObservation(
+            stamp_ns=observation.stamp_ns,
+            arm_state=None if arm is None else ArmState(
+                arm_pos=arm.arm_pos.copy(),
+                arm_vel=arm.arm_vel.copy(),
+                arm_eff=arm.arm_eff.copy(),
+                ee_base=arm.ee_base),
+            grip_state=None if grip is None else GripState(
+                grip_pos=grip.grip_pos.copy(),
+                grip_vel=grip.grip_vel.copy(),
+                grip_eff=grip.grip_eff.copy()))
 
     REQUIRED_KEYS = ("ros_cfg", "arm_cfg", "grip_cfg")
     SUBSCRIBER_SPECS = {
@@ -222,10 +223,10 @@ class HexArmDevice(RosDeviceBase):
             return None
         cached = self.__cached
         if cached is not None and cached[0] == stamp_ns:
-            return _copy_arm(observation=cached[1])
+            return self.__copy_arm(observation=cached[1])
         observation = self.__to_arm_observation(message=message)
         self.__cached = (stamp_ns, observation)
-        return _copy_arm(observation=observation)
+        return self.__copy_arm(observation=observation)
 
     def send_ctrl(
         self,
