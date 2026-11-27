@@ -17,7 +17,7 @@ EE_QUAT = slice(3, 7)
 
 def as_received(received: np.ndarray,
                 anchor: np.ndarray | None = None) -> np.ndarray:
-    """Return the received values unchanged.
+    """Return the received values as an independent float64 copy.
 
     Args:
         received (np.ndarray): Values of shape ``(steps, dof)``, already
@@ -26,10 +26,10 @@ def as_received(received: np.ndarray,
             kept so every restorer takes the same arguments.
 
     Returns:
-        np.ndarray: The same array, not a copy and not converted, so a caller
-        that needs float64 converts it itself.
+        np.ndarray: A copy of the received values as float64, so a caller
+        can safely store or modify it without touching the source buffer.
     """
-    return received
+    return np.array(received, dtype=np.float64, copy=True)
 
 
 def pos_delta(received: np.ndarray,

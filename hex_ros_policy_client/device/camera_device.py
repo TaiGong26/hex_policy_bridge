@@ -207,7 +207,7 @@ class CameraDevice(RosDeviceBase):
         #         depth_frame = self.__process_depth(message=depth_msg)
         observation = CameraObservation(rgb=rgb_frame, depth=None)
         self.__cached = (stamp_ns, observation)
-        return observation
+        return _copy_camera(observation=observation)
 
     def __enqueue(self, stream: str, message: CompressedImage) -> None:
         """Insert one compressed image into the queue ordered by stamp.

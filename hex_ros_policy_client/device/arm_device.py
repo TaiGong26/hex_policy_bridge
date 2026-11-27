@@ -225,7 +225,7 @@ class HexArmDevice(RosDeviceBase):
             return _copy_arm(observation=cached[1])
         observation = self.__to_arm_observation(message=message)
         self.__cached = (stamp_ns, observation)
-        return observation
+        return _copy_arm(observation=observation)
 
     def send_ctrl(
         self,
