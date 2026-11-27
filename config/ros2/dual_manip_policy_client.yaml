@@ -33,13 +33,12 @@ dual_manip_policy_client:
 
     # Keyboard keys, one lowercase letter each, read from
     # teleop_keyboard_state and taken on the press edge only.
-    # online: leaves INIT once every device fed back.
+    # return_stable: leaves INIT once every device fed back, or finishes
+    #   a task from RUNNING back to the stable pose.
     # start : starts a task, WAITING to RUNNING.
-    # end   : finishes a task, RUNNING back to the stable pose.
     # exit  : releases the node, no extra return motion.
-    key_online: s
+    key_return_stable: r
     key_start: b
-    key_end: e
     key_exit: q
 
     # Directory of the recorder files; empty disables the recording.

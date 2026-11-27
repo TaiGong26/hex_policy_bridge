@@ -58,7 +58,7 @@ class DualManipPolicyClient:
     """
 
     _MIDDLEWARE_QUEUE_MAX = 100
-    _KEY_ROLES = ("online", "start", "end", "exit")
+    _KEY_ROLES = ("return_stable", "start", "exit")
     _DEVICE_STALE_FACTOR = 5
 
     def __init__(
@@ -107,7 +107,7 @@ class DualManipPolicyClient:
         self.__key_state: dict = {}
         self.__edges: dict = {}
         self.__keyboard_seen = False
-        self.__online_requested = False
+        self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ctrl_stale_warned = False
         self.__ready_prompted = False
@@ -327,8 +327,10 @@ class DualManipPolicyClient:
         self.__note_state_entry()
         ### The operator may accept the robot before every source reported;
         ### the request is kept and honoured once the sources are in.
-        if self.__edges.get("online"):
-            self.__online_requested = True
+        
+        if self.__edges.get("return_stable"):
+            self.__return_stable_requested = True
+        
         if not (self.__devices_ready() and self.__keyboard_seen):
             if self.__elapsed_ns() >= self.__init_timeout_ns:
                 self.__logger.logw(
@@ -338,16 +340,18 @@ class DualManipPolicyClient:
                     f"keyboard_ready={self.__keyboard_seen}")
                 self.request_exit(reason=REASON_INIT_TIMEOUT)
             return
+        
         if not self.__ready_prompted:
             self.__ready_prompted = True
             self.__logger.logi(
                 "[node.init/ready] sources ready, press "
-                f"{self.__keys['online']} to accept the robot")
-        if self.__online_requested:
+                f"{self.__keys['return_stable']} to accept the robot")
+        
+        if self.__return_stable_requested:
             self.__logger.logi(
                 "[node.init/online] robot accepted: "
-                f"key {self.__keys['online']} went down")
-            self.__online_requested = False
+                f"key {self.__keys['return_stable']} went down")
+            self.__return_stable_requested = False
             self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
 
     def __stable_behavior(self) -> None:
@@ -377,10 +381,10 @@ class DualManipPolicyClient:
         """Publish observations on the decimated ticks and dispatch targets."""
         self.__note_state_entry()
         self.__drain_chunks()
-        if self.__edges.get("end"):
+        if self.__edges.get("return_stable"):
             self.__logger.logi(
                 "[node.running/end] back to stable: "
-                f"key {self.__keys['end']} went down")
+                f"key {self.__keys['return_stable']} went down")
             self.__clear_episode()
             self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
             return
@@ -496,7 +500,7 @@ class DualManipPolicyClient:
         if self.__action_process is not None:
             self.__action_process.reset()
         self.__anchor_given = False
-        self.__online_requested = False
+        self.__return_stable_requested = False
         self.__obs_count = 0
         self.__ctrl_stale_warned = False
         self.__last_obs_ns = 0
@@ -619,12 +623,15 @@ class DualManipPolicyClient:
                 "[node.key/exit] stop and exit: "
                 f"key {self.__keys['exit']} went down")
             self.request_exit(reason=REASON_KEYBOARD_EXIT)
+        
         self.__current_obs = self.__robot.read_obs()
+        
         if self.__state_machine.state != STATE_RUNNING:
             ### A chunk that arrives outside a task describes a moment that
             ### has passed by the time the task starts, so it is dropped
             ### here instead of filling the link queue.
             self.__policy_middleware.request_chunk()
+        
         self.publish_inference_state(now_ns=now_ns)
 
     def __read_keys(self) -> None:
