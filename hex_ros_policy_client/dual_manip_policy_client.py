@@ -200,7 +200,7 @@ class DualManipPolicyClient:
             try:
                 action()
             except Exception as error:  # noqa: BLE001
-                self.__logw(
+                self.__logger.logw(
                     f"[node.shutdown/not_ready] release of {name} failed: "
                     f"{error}")
         self.__started = False
@@ -328,7 +328,7 @@ class DualManipPolicyClient:
             self.__online_requested = True
         if not (self.__devices_ready() and self.__keyboard_seen):
             if self.__elapsed_ns() >= self.__init_timeout_ns:
-                self.__logw(
+                self.__logger.logw(
                     "[node.init/timeout] exit requested: sources did not "
                     f"report within {self.__params['init_timeout_s']}s, "
                     f"devices_ready={self.__devices_ready()}, "
@@ -341,7 +341,7 @@ class DualManipPolicyClient:
                 "[node.init/ready] sources ready, press "
                 f"{self.__keys['online']} to accept the robot")
         if self.__online_requested:
-            self.__logw(
+            self.__logger.logi(
                 "[node.init/online] robot accepted: "
                 f"key {self.__keys['online']} went down")
             self.__online_requested = False
@@ -363,7 +363,7 @@ class DualManipPolicyClient:
         self.__note_state_entry()
         self.__robot.hold_position()
         if self.__edges.get("start"):
-            self.__logw(
+            self.__logger.logi(
                 "[node.waiting/start] task started: "
                 f"key {self.__keys['start']} went down")
             self.__obs_count = 0
@@ -375,7 +375,7 @@ class DualManipPolicyClient:
         self.__note_state_entry()
         self.__drain_chunks()
         if self.__edges.get("end"):
-            self.__logw(
+            self.__logger.logi(
                 "[node.running/end] back to stable: "
                 f"key {self.__keys['end']} went down")
             self.__clear_episode()
@@ -387,7 +387,7 @@ class DualManipPolicyClient:
         if stale_age_ns > source_limit_ns:
             if not self.__stale_source_warned:
                 self.__stale_source_warned = True
-                self.__logw(
+                self.__logger.logw(
                     "[node.source/stale] back to stable: "
                     f"{stale_name} has no sample for "
                     f"{stale_age_ns / NS_PER_MS:.1f}ms, limit "
@@ -408,7 +408,7 @@ class DualManipPolicyClient:
         if age_ns >= self.__stale_limit_ns:
             if not self.__ctrl_stale_warned:
                 self.__ctrl_stale_warned = True
-                self.__logw(
+                self.__logger.logw(
                     "[node.ctrl/stale] command dropped: "
                     f"observation age {age_ns / NS_PER_MS:.1f}ms "
                     f"> {self.__stale_limit_ns / NS_PER_MS:.1f}ms, "
@@ -425,7 +425,7 @@ class DualManipPolicyClient:
         ### deadline is only enforced when one was actually configured.
         if (self.__episode_ns > 0
                 and self.__elapsed_ns() >= self.__episode_ns):
-            self.__logw(
+            self.__logger.logw(
                 "[node.task/timeout] back to stable: "
                 f"task ran {self.__params['max_episode_s']}s")
             self.__clear_episode()
@@ -512,7 +512,7 @@ class DualManipPolicyClient:
         observation.push_obs(observation=self.__current_obs)
         frame = observation.get_obs()
         if frame is None:
-            self.__logw(
+            self.__logger.logw(
                 "[node.obs/dropped] frame skipped: "
                 "assembly returned no frame for this instant")
             return
@@ -529,7 +529,7 @@ class DualManipPolicyClient:
         try:
             chunk = decode_action_chunk(frame=frame)
         except ValueError as error:
-            self.__logw(
+            self.__logger.logw(
                 "[node.chunk/dropped] chunk skipped: "
                 f"decode failed: {error}")
             return
@@ -540,7 +540,7 @@ class DualManipPolicyClient:
             self.__observation.push_obs(observation=self.__current_obs)
             frame = self.__observation.get_obs()
             if frame is None:
-                self.__logw(
+                self.__logger.logd(
                     "[node.chunk/no_anchor] chunk held back: "
                     "no observation frame is available yet")
                 return
@@ -581,7 +581,7 @@ class DualManipPolicyClient:
         self.__last_state = state
         self.__state_since_ns = self.get_now_timestamp()
         self.__obs_count = 0
-        self.__logw(f"[node.state/changed] entering state {state}")
+        self.__logger.logi(f"[node.state/changed] entering state {state}")
 
     def __elapsed_ns(self) -> int:
         """Return how long the current state has been running.
@@ -612,7 +612,7 @@ class DualManipPolicyClient:
         now_ns = self.get_now_timestamp()
         self.__read_keys()
         if self.__edges.get("exit"):
-            self.__logw(
+            self.__logger.logi(
                 "[node.key/exit] stop and exit: "
                 f"key {self.__keys['exit']} went down")
             self.request_exit(reason=REASON_KEYBOARD_EXIT)
@@ -642,14 +642,6 @@ class DualManipPolicyClient:
             self.__edges[role] = (pressed
                                   and not self.__key_state.get(field, False))
             self.__key_state[field] = pressed
-
-    def __logw(self, message: str) -> None:
-        """Write one warning line through the logger when it exists.
-
-        Args:
-            message (str): Text to log.
-        """
-        self.__logger.logw(message)
 
 
 def main() -> int:
