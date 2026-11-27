@@ -12,14 +12,12 @@ from typing import Any, Callable
 
 import cv2
 import numpy as np
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import CompressedImage
 
 from ..struct.device_struct import CameraObservation, ImageFrame
 from .ros_device_base import RosDeviceBase
 
 CROP_MODES = ("cover", "resize")
-JPEG_ENCODING = "jpeg"
-DEPTH_ENCODING = "mono16"
 _KEY_COLOR = "color_topic"
 _KEY_DEPTH = "depth_topic"
 
@@ -69,28 +67,11 @@ class CameraDevice(RosDeviceBase):
     """
 
     SUBSCRIBER_SPECS = {
-        _KEY_COLOR: (Image, "on_color_states"),
-        _KEY_DEPTH: (Image, "on_depth_states"),
+        _KEY_COLOR: (CompressedImage, "on_color_states"),
+        # _KEY_DEPTH: (CompressedImage, "on_depth_states"),
     }
     
     PUBLISHER_SPECS: dict[str, tuple] = {}
-
-    _ENCODING_CHANNELS = {
-        "rgb8": 3,
-        "bgr8": 3,
-        "rgba8": 4,
-        "bgra8": 4,
-        "mono8": 1,
-        "mono16": 1,
-        "8uc1": 1,
-        "8uc3": 3,
-        "16uc1": 1,
-    }
-    # Encodings whose pixels are wider than one byte.
-    _ENCODING_DTYPE = {
-        "mono16": np.uint16,
-        "16uc1": np.uint16,
-    }
 
     def __init__(
         self,
@@ -128,6 +109,7 @@ class CameraDevice(RosDeviceBase):
             raise ValueError(
                 f"camera {name!r}: unsupported crop_mode "
                 f"{crop_mode!r}, expected one of {list(CROP_MODES)}")
+        
         self.__params: dict[str, Any] = {
             "crop_mode": crop_mode,
             "resize_w": int(params.get("resize_w", 128)),
@@ -135,7 +117,15 @@ class CameraDevice(RosDeviceBase):
             "jpeg_quality": int(params.get("jpeg_quality", 90)),
         }
         
-        self.__queues: dict[str, deque[tuple[int, Image]]] = {}
+        ros_cfg = params.get("ros_cfg", {})
+        subscribers = ros_cfg.get("subscribers", {})
+        depth_topic = subscribers.get(_KEY_DEPTH)
+        if depth_topic:
+            raise ValueError(
+                f"camera {name!r}: depth image not supported yet")
+        if _KEY_DEPTH in subscribers:
+            subscribers.pop(_KEY_DEPTH)
+        self.__queues: dict[str, deque[tuple[int, CompressedImage]]] = {}
         self.__cached: tuple[int, CameraObservation] | None = None
         
         super().__init__(
@@ -148,26 +138,32 @@ class CameraDevice(RosDeviceBase):
         )
         
         self.__queues["color"] = deque(maxlen=30)
-        if _KEY_DEPTH in self.subscribers:
-            self.__queues["depth"] = deque(maxlen=30)
+        # if _KEY_DEPTH in self.subscribers:
+        #     self.__queues["depth"] = deque(maxlen=30)
 
-    def on_color_states(self, states: Image) -> None:
-        """Enqueue one raw colour image maintaining monotonic stamp ordering.
+    def on_color_states(self, states: CompressedImage) -> None:
+        """Enqueue one compressed colour image by stamp.
 
         Args:
-            states (Image): ROS Image message of the colour stream.
+            states (CompressedImage): ROS CompressedImage of the colour
+            stream.
         """
         self.__enqueue(stream="color", message=states)
 
-    def on_depth_states(self, states: Image) -> None:
-        """Enqueue one raw depth image maintaining monotonic stamp ordering.
+    def on_depth_states(self, states: CompressedImage) -> None:
+        """Enqueue one compressed depth image by stamp.
 
         Args:
-            states (Image): ROS Image message of the depth stream.
+            states (CompressedImage): ROS CompressedImage of the depth
+            stream.
+
+        Raises:
+            NotImplementedError: Always; depth is not supported yet.
         """
-        if _KEY_DEPTH not in self.subscribers:
-            return
-        self.__enqueue(stream="depth", message=states)
+        # if _KEY_DEPTH not in self.subscribers:
+        #     return
+        # self.__enqueue(stream="depth", message=states)
+        raise NotImplementedError("depth image not supported yet")
 
     def get_obs(self, drain: bool = True) -> CameraObservation | None:
         """Decode and package the latest observation from the queues.
@@ -196,29 +192,29 @@ class CameraDevice(RosDeviceBase):
         if rgb_frame is None:
             return None
         
-        depth_frame: ImageFrame | None = None
-        if _KEY_DEPTH in self.subscribers:
-            depth_msg: Image | None = None
-            depth_queue = self.__queues.get("depth")
-            if depth_queue:
-                try:
-                    _, depth_msg = depth_queue[-1]
-                    if drain:
-                        depth_queue.clear()
-                except IndexError:
-                    depth_msg = None
-            if depth_msg is not None:
-                depth_frame = self.__process_depth(message=depth_msg)
-        observation = CameraObservation(rgb=rgb_frame, depth=depth_frame)
+        # depth_frame: ImageFrame | None = None
+        # if _KEY_DEPTH in self.subscribers:
+        #     depth_msg: CompressedImage | None = None
+        #     depth_queue = self.__queues.get("depth")
+        #     if depth_queue:
+        #         try:
+        #             _, depth_msg = depth_queue[-1]
+        #             if drain:
+        #                 depth_queue.clear()
+        #         except IndexError:
+        #             depth_msg = None
+        #     if depth_msg is not None:
+        #         depth_frame = self.__process_depth(message=depth_msg)
+        observation = CameraObservation(rgb=rgb_frame, depth=None)
         self.__cached = (stamp_ns, observation)
         return observation
 
-    def __enqueue(self, stream: str, message: Image) -> None:
-        """Insert an image into the queue ordered monotonically by stamp.
+    def __enqueue(self, stream: str, message: CompressedImage) -> None:
+        """Insert one compressed image into the queue ordered by stamp.
 
         Args:
             stream (str): Stream identifier, ``color`` or ``depth``.
-            message (Image): Message to store.
+            message (CompressedImage): Message to store.
         """
         queue = self.__queues[stream]
         ts_ns = _stamp_ns(stamp=message.header.stamp)
@@ -230,22 +226,21 @@ class CameraDevice(RosDeviceBase):
         index = bisect.bisect_right(timestamps, ts_ns)
         queue.insert(index, item)
 
-    def __process_color(self, message: Image) -> ImageFrame | None:
-        """Decode and compress one color image message.
+    def __process_color(self, message: CompressedImage) -> ImageFrame | None:
+        """Decode, resize and re-encode one compressed colour image.
 
         Args:
-            message (Image): Source color image message.
+            message (CompressedImage): Source compressed colour image.
 
         Returns:
-            ImageFrame | None: Processed image frame, or None on failure.
+            ImageFrame | None: Resized JPEG frame with the source ``format``
+            as its encoding, or None on failure.
         """
         try:
-            image = self.__decode_image(
-                data=message.data,
-                encoding=message.encoding,
-                width=message.width,
-                height=message.height,
-            )
+            raw = np.frombuffer(bytes(message.data), dtype=np.uint8)
+            image = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+            if image is None:
+                raise ValueError("jpeg decode returned None")
             prepared = self.__apply_geometry(image=image, nearest=False)
             payload = self.__encode_jpeg(
                 image=prepared,
@@ -258,42 +253,45 @@ class CameraDevice(RosDeviceBase):
             return None
         return ImageFrame(
             ts_ns=_stamp_ns(stamp=message.header.stamp),
-            encoding=JPEG_ENCODING,
+            encoding=message.format,
             width=prepared.shape[1],
             height=prepared.shape[0],
             data=payload.copy(),
         )
 
-    def __process_depth(self, message: Image) -> ImageFrame | None:
-        """Decode and crop one depth image message.
+    def __process_depth(self, message: CompressedImage) -> ImageFrame | None:
+        """Decode and resize one compressed depth image.
 
         Args:
-            message (Image): Source depth image message.
+            message (CompressedImage): Source compressed depth image.
 
         Returns:
-            ImageFrame | None: Processed depth frame, or None on failure.
+            ImageFrame | None: Resized depth frame with the source ``format``
+            as its encoding, or None on failure.
+
+        Raises:
+            NotImplementedError: Always; depth is not supported yet.
         """
-        try:
-            image = self.__decode_image(
-                data=message.data,
-                encoding=message.encoding,
-                width=message.width,
-                height=message.height,
-            )
-            prepared = self.__apply_geometry(image=image, nearest=True)
-        except (ValueError, cv2.error) as error:
-            self._logger.logw(
-                f"[camera.{self._name}/decode_failed] depth frame "
-                f"dropped: {error}")
-            return None
-        depth_bytes = np.frombuffer(prepared.tobytes(), dtype=np.uint8)
-        return ImageFrame(
-            ts_ns=_stamp_ns(stamp=message.header.stamp),
-            encoding=DEPTH_ENCODING,
-            width=prepared.shape[1],
-            height=prepared.shape[0],
-            data=depth_bytes.copy(),
-        )
+        # try:
+        #     raw = np.frombuffer(bytes(message.data), dtype=np.uint8)
+        #     image = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED)
+        #     if image is None:
+        #         raise ValueError("jpeg decode returned None")
+        #     prepared = self.__apply_geometry(image=image, nearest=True)
+        # except (ValueError, cv2.error) as error:
+        #     self._logger.logw(
+        #         f"[camera.{self._name}/decode_failed] depth frame "
+        #         f"dropped: {error}")
+        #     return None
+        # depth_bytes = np.frombuffer(prepared.tobytes(), dtype=np.uint8)
+        # return ImageFrame(
+        #     ts_ns=_stamp_ns(stamp=message.header.stamp),
+        #     encoding=message.format,
+        #     width=prepared.shape[1],
+        #     height=prepared.shape[0],
+        #     data=depth_bytes.copy(),
+        # )
+        raise NotImplementedError("depth image not supported yet")
 
     def __apply_geometry(
         self, 
@@ -353,42 +351,6 @@ class CameraDevice(RosDeviceBase):
         if not ok:
             raise ValueError("jpeg encoding failed")
         return np.frombuffer(buffer.tobytes(), dtype=np.uint8)
-
-    @staticmethod
-    def __decode_image(data: Any,
-                       encoding: str,
-                       width: int,
-                       height: int) -> np.ndarray:
-        """Turn a raw image payload into an array.
-
-        Args:
-            data: Byte buffer of the image message.
-            encoding (str): ROS image encoding.
-            width (int): Image width in pixels.
-            height (int): Image height in pixels.
-
-        Returns:
-            np.ndarray: Two dimensional array for mono, three dimensional array
-            with the original channel order otherwise.
-
-        Raises:
-            ValueError: If the encoding is not supported or the size does not
-                match the buffer.
-        """
-        channels = CameraDevice._ENCODING_CHANNELS.get(encoding.lower())
-        if channels is None:
-            raise ValueError(f"unsupported encoding {encoding!r}")
-        dtype = CameraDevice._ENCODING_DTYPE.get(encoding.lower(), np.uint8)
-        raw = bytes(data)
-        flat = np.frombuffer(raw, dtype=dtype)
-        expected = width * height * channels
-        if flat.size != expected:
-            raise ValueError(
-                f"buffer holds {len(raw)} bytes, expected {expected} values "
-                f"of {np.dtype(dtype).name} for {width}x{height}x{channels}")
-        if channels == 1:
-            return flat.reshape(height, width)
-        return flat.reshape(height, width, channels)
 
 def _stamp_ns(stamp: Any) -> int:
     """Turn a ROS stamp into nanoseconds.

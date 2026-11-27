@@ -130,6 +130,8 @@ class PolicyMiddleware:
         try:
             frame = unpack(payload=payload)
             check_frame(frame=frame, frame_type=DualArmActionManipFrame)
+            self.__logger.logd(
+                "[frame.schema/schema_valid] action frame accepted")
         except ValueError as error:
             self.__logger.logw(
                 "[frame.schema/schema_invalid] action frame dropped: "

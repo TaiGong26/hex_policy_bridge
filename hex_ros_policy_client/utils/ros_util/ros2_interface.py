@@ -15,7 +15,7 @@ from hex_ros_msgs.msg import HexRosTeleopKeyboardStateStamped
 from hex_util_msg.dataclass.dataclass_teleop import HexDcTeleopKeyboardState
 
 from .interface_base import InterfaceBase
-
+from rclpy.logging import LoggingSeverity
 _LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
 
 
@@ -30,7 +30,7 @@ class DataInterface(InterfaceBase):
         rclpy.init()
         self.__node = rclpy.node.Node(name)
         self.__logger = self.__node.get_logger()
-
+        self.__logger.set_level(LoggingSeverity.DEBUG)
         ### parameters
         self.__node.declare_parameter('rate_ros', 1000.0)
         self.__node.declare_parameter('observation_rate_hz', 30.0)
