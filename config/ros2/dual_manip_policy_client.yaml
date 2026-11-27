@@ -23,6 +23,8 @@ dual_manip_policy_client:
 
     # Age above which an observation source counts as stale [ms].
     data_freshness_ms: 40.0
+    camera_skew_ms: 40.0
+    anchor_tolerance_ms: 100.0
 
     # Policy link keys.
     observation_topic: policy/observation

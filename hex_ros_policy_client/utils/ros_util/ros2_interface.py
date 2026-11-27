@@ -39,6 +39,8 @@ class DataInterface(InterfaceBase):
         self.__node.declare_parameter('init_timeout_s', 5.0)
         self.__node.declare_parameter('max_episode_s', 120.0)
         self.__node.declare_parameter('data_freshness_ms', 40.0)
+        self.__node.declare_parameter('camera_skew_ms', 40.0)
+        self.__node.declare_parameter('anchor_tolerance_ms', 100.0)
         self.__node.declare_parameter('observation_topic',
                                       'policy/observation')
         self.__node.declare_parameter('inference_topic',
@@ -66,6 +68,10 @@ class DataInterface(InterfaceBase):
             self.__node.get_parameter('max_episode_s').value,
             "data_freshness_ms":
             self.__node.get_parameter('data_freshness_ms').value,
+            "camera_skew_ms":
+            self.__node.get_parameter('camera_skew_ms').value,
+            "anchor_tolerance_ms":
+            self.__node.get_parameter('anchor_tolerance_ms').value,
             "observation_topic":
             self.__node.get_parameter('observation_topic').value,
             "inference_topic":

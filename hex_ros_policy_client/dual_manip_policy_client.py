@@ -232,20 +232,23 @@ class DualManipPolicyClient:
             raise ValueError(
                 "device table declares no camera, so no frame can be anchored")
 
-        freshness_ns = int(self.__params["data_freshness_ms"] * NS_PER_MS)
+        camera_skew_ns = int(
+            self.__params["camera_skew_ms"] * NS_PER_MS)
+        anchor_tolerance_ns = int(
+            self.__params["anchor_tolerance_ms"] * NS_PER_MS)
         observation = PrimaryObservationAssembly(
             params=PrimaryAssemblyParam(
                 now_fn=self.get_now_timestamp,
                 logger=self.__logger,
                 primary_camera=camera_names[0],
-                camera_skew_ns=freshness_ns,
+                camera_skew_ns=camera_skew_ns,
             ))
 
         action_process = ActionWindowQuery(
             params=WindowQueryParam(
                 arm_names=arm_names,
                 now_fn=self.get_now_timestamp,
-                anchor_tolerance_ns=freshness_ns,
+                anchor_tolerance_ns=anchor_tolerance_ns,
                 logger=self.__logger,
             ))
         return observation, action_process
