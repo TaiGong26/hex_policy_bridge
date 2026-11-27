@@ -151,7 +151,7 @@ class ObservationFrameAssemblyBase(ABC):
         for device_name, camera_sample in latest_observation[
                 "camera"].items():
             assembled_frame["camera"][device_name] = (
-                _copy_camera_for_output(
+                self.__copy_camera_for_output(
                     camera_sample=camera_sample))
         for device_name, arm_sample in latest_observation["arm"].items():
             if arm_sample is None or arm_sample.arm_state is None:
@@ -169,7 +169,7 @@ class ObservationFrameAssemblyBase(ABC):
                     f"arm {device_name} has no pair of samples around "
                     f"target_ns={target_ns}")
                 return None
-            assembled_frame["arm"][device_name] = _blend_arm(
+            assembled_frame["arm"][device_name] = self.__blend_arm(
                 bracketing_pair=bracketing_pair,
                 target_ns=target_ns,
             )
@@ -205,148 +205,158 @@ class ObservationFrameAssemblyBase(ABC):
         return older_sample, newer_sample
 
 
-def _blend_arm(bracketing_pair: tuple[ArmObservation, ArmObservation],
-               target_ns: int) -> ArmObservation:
-    """Place one arm of the topology at the instant.
+    @staticmethod
+    def __blend_arm(
+            bracketing_pair: tuple[ArmObservation, ArmObservation],
+            target_ns: int) -> ArmObservation:
+        """Place one arm of the topology at the instant.
 
-    Args:
-        bracketing_pair (tuple): Older and newer ``ArmObservation`` of the
-            same arm, the older one stamped at or before ``target_ns``.
-        target_ns (int): Instant the frame describes, in nanoseconds.
+        Args:
+            bracketing_pair (tuple): Older and newer ``ArmObservation`` of
+                the same arm, the older one stamped at or before
+                ``target_ns``.
+            target_ns (int): Instant the frame describes, in nanoseconds.
 
-    Returns:
-        ArmObservation: Sample stamped ``target_ns``; positions and the end
-        effector pose are blended, velocities and efforts are copied from the
-        older sample.
-    """
-    older_sample, newer_sample = bracketing_pair
-    elapsed_ns = target_ns - older_sample.stamp_ns
-    duration_ns = newer_sample.stamp_ns - older_sample.stamp_ns
-    blended_arm_state = None
-    if newer_sample.arm_state is not None:
-        blended_arm_state = ArmState(
-            arm_pos=linear_interpolate(
-                start=older_sample.arm_state.arm_pos,
-                target=newer_sample.arm_state.arm_pos,
-                elapsed_ns=elapsed_ns,
-                duration_ns=duration_ns,
+        Returns:
+            ArmObservation: Sample stamped ``target_ns``; positions and the
+            end effector pose are blended, velocities and efforts are copied
+            from the older sample.
+        """
+        older_sample, newer_sample = bracketing_pair
+        elapsed_ns = target_ns - older_sample.stamp_ns
+        duration_ns = newer_sample.stamp_ns - older_sample.stamp_ns
+        blended_arm_state = None
+        if newer_sample.arm_state is not None:
+            blended_arm_state = ArmState(
+                arm_pos=linear_interpolate(
+                    start=older_sample.arm_state.arm_pos,
+                    target=newer_sample.arm_state.arm_pos,
+                    elapsed_ns=elapsed_ns,
+                    duration_ns=duration_ns,
+                ),
+                arm_vel=older_sample.arm_state.arm_vel.copy(),
+                arm_eff=older_sample.arm_state.arm_eff.copy(),
+                ee_base=ObservationFrameAssemblyBase.__blend_pose(
+                    older_pose=older_sample.arm_state.ee_base,
+                    newer_pose=newer_sample.arm_state.ee_base,
+                    elapsed_ns=elapsed_ns,
+                    duration_ns=duration_ns,
+                ),
+            )
+        blended_grip_state = None
+        if (older_sample.grip_state is not None
+                and newer_sample.grip_state is not None):
+            blended_grip_state = GripState(
+                grip_pos=linear_interpolate(
+                    start=older_sample.grip_state.grip_pos,
+                    target=newer_sample.grip_state.grip_pos,
+                    elapsed_ns=elapsed_ns,
+                    duration_ns=duration_ns,
+                ),
+                grip_vel=older_sample.grip_state.grip_vel.copy(),
+                grip_eff=older_sample.grip_state.grip_eff.copy(),
+            )
+        return ArmObservation(
+            stamp_ns=target_ns,
+            arm_state=blended_arm_state,
+            grip_state=blended_grip_state,
+        )
+
+    @staticmethod
+    def __copy_camera_for_output(
+            camera_sample: CameraObservation | None
+    ) -> CameraObservation | None:
+        """Copy one camera sample so the output frame owns its buffers.
+
+        Args:
+            camera_sample (CameraObservation | None): Sample kept in the
+            history.
+
+        Returns:
+            CameraObservation | None: Sample whose images are new arrays,
+            ``None`` when there was no sample.
+        """
+        if camera_sample is None:
+            return None
+        return CameraObservation(
+            rgb=ObservationFrameAssemblyBase.__copy_image_for_output(
+                image=camera_sample.rgb),
+            depth=None if camera_sample.depth is None
+            else ObservationFrameAssemblyBase.__copy_image_for_output(
+                image=camera_sample.depth),
+        )
+
+    @staticmethod
+    def __copy_image_for_output(image: ImageFrame) -> ImageFrame:
+        """Copy one image so the output frame owns its pixel buffer.
+
+        Args:
+            image (ImageFrame): Image kept in the history.
+
+        Returns:
+            ImageFrame: Same stamp, encoding and geometry, with a new buffer.
+        """
+        return ImageFrame(
+            ts_ns=image.ts_ns,
+            encoding=image.encoding,
+            width=image.width,
+            height=image.height,
+            data=image.data.copy(),
+        )
+
+    @staticmethod
+    def __blend_pose(older_pose: Pose, newer_pose: Pose, elapsed_ns: int,
+                     duration_ns: int) -> Pose:
+        """Place one end effector pose at the instant.
+
+        The position moves in proportion; the orientation follows the shortest
+        arc, so the result is a unit quaternion in ``(w, x, y, z)`` order.
+
+        Args:
+            older_pose (Pose): Pose of the older sample.
+            newer_pose (Pose): Pose of the newer sample.
+            elapsed_ns (int): Nanoseconds from the older sample to the
+                instant.
+            duration_ns (int): Nanoseconds between the two samples.
+
+        Returns:
+            Pose: Pose at the instant.
+        """
+        blended_values = pose_interpolate(
+            start=ObservationFrameAssemblyBase.__flatten_pose(
+                pose=older_pose),
+            target=ObservationFrameAssemblyBase.__flatten_pose(
+                pose=newer_pose),
+            elapsed_ns=elapsed_ns,
+            duration_ns=duration_ns,
+        )
+        return Pose(
+            position=Vector3(
+                x=float(blended_values[0]),
+                y=float(blended_values[1]),
+                z=float(blended_values[2]),
             ),
-            arm_vel=older_sample.arm_state.arm_vel.copy(),
-            arm_eff=older_sample.arm_state.arm_eff.copy(),
-            ee_base=_blend_pose(
-                older_pose=older_sample.arm_state.ee_base,
-                newer_pose=newer_sample.arm_state.ee_base,
-                elapsed_ns=elapsed_ns,
-                duration_ns=duration_ns,
+            orientation=Quaternion(
+                w=float(blended_values[3]),
+                x=float(blended_values[4]),
+                y=float(blended_values[5]),
+                z=float(blended_values[6]),
             ),
         )
-    blended_grip_state = None
-    if (older_sample.grip_state is not None
-            and newer_sample.grip_state is not None):
-        blended_grip_state = GripState(
-            grip_pos=linear_interpolate(
-                start=older_sample.grip_state.grip_pos,
-                target=newer_sample.grip_state.grip_pos,
-                elapsed_ns=elapsed_ns,
-                duration_ns=duration_ns,
-            ),
-            grip_vel=older_sample.grip_state.grip_vel.copy(),
-            grip_eff=older_sample.grip_state.grip_eff.copy(),
-        )
-    return ArmObservation(
-        stamp_ns=target_ns,
-        arm_state=blended_arm_state,
-        grip_state=blended_grip_state,
-    )
 
+    @staticmethod
+    def __flatten_pose(pose: Pose) -> np.ndarray:
+        """Read one pose as the seven numbers the interpolation works on.
 
-def _copy_camera_for_output(
-        camera_sample: CameraObservation | None
-) -> CameraObservation | None:
-    """Copy one camera sample so the output frame owns its buffers.
+        Args:
+            pose (Pose): Position and orientation of the end effector.
 
-    Args:
-        camera_sample (CameraObservation | None): Sample kept in the history.
-
-    Returns:
-        CameraObservation | None: Sample whose images are new arrays, ``None``
-        when there was no sample.
-    """
-    if camera_sample is None:
-        return None
-    return CameraObservation(
-        rgb=_copy_image_for_output(image=camera_sample.rgb),
-        depth=None if camera_sample.depth is None
-        else _copy_image_for_output(image=camera_sample.depth),
-    )
-
-
-def _copy_image_for_output(image: ImageFrame) -> ImageFrame:
-    """Copy one image so the output frame owns its pixel buffer.
-
-    Args:
-        image (ImageFrame): Image kept in the history.
-
-    Returns:
-        ImageFrame: Same stamp, encoding and geometry, with a new buffer.
-    """
-    return ImageFrame(
-        ts_ns=image.ts_ns,
-        encoding=image.encoding,
-        width=image.width,
-        height=image.height,
-        data=image.data.copy(),
-    )
-
-
-def _blend_pose(older_pose: Pose, newer_pose: Pose, elapsed_ns: int,
-                duration_ns: int) -> Pose:
-    """Place one end effector pose at the instant.
-
-    The position moves in proportion; the orientation follows the shortest
-    arc, so the result is a unit quaternion in ``(w, x, y, z)`` order.
-
-    Args:
-        older_pose (Pose): Pose of the older sample.
-        newer_pose (Pose): Pose of the newer sample.
-        elapsed_ns (int): Nanoseconds from the older sample to the instant.
-        duration_ns (int): Nanoseconds between the two samples.
-
-    Returns:
-        Pose: Pose at the instant.
-    """
-    blended_values = pose_interpolate(
-        start=_flatten_pose(pose=older_pose),
-        target=_flatten_pose(pose=newer_pose),
-        elapsed_ns=elapsed_ns,
-        duration_ns=duration_ns,
-    )
-    return Pose(
-        position=Vector3(
-            x=float(blended_values[0]),
-            y=float(blended_values[1]),
-            z=float(blended_values[2]),
-        ),
-        orientation=Quaternion(
-            w=float(blended_values[3]),
-            x=float(blended_values[4]),
-            y=float(blended_values[5]),
-            z=float(blended_values[6]),
-        ),
-    )
-
-
-def _flatten_pose(pose: Pose) -> np.ndarray:
-    """Read one pose as the seven numbers the interpolation works on.
-
-    Args:
-        pose (Pose): Position and orientation of the end effector.
-
-    Returns:
-        np.ndarray: Seven values ordered ``(x, y, z, qw, qx, qy, qz)``.
-    """
-    position = pose.position
-    orientation = pose.orientation
-    return np.array([position.x, position.y, position.z,
-                     orientation.w, orientation.x,
-                     orientation.y, orientation.z], dtype=np.float64)
+        Returns:
+            np.ndarray: Seven values ordered
+            ``(x, y, z, qw, qx, qy, qz)``.
+        """
+        position = pose.position
+        orientation = pose.orientation
+        return np.array([position.x, position.y, position.z,
+                         orientation.w, orientation.x,
+                         orientation.y, orientation.z], dtype=np.float64)
