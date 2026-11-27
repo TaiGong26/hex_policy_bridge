@@ -107,6 +107,7 @@ class DualManipPolicyClient:
         self.__key_state: dict = {}
         self.__edges: dict = {}
         self.__keyboard_seen = False
+        self.__online_requested = False
         self.__stale_source_warned = False
         self.__ctrl_stale_warned = False
         self.__ready_prompted = False
@@ -321,6 +322,10 @@ class DualManipPolicyClient:
         because how long an operator takes is not a fault of the setup.
         """
         self.__note_state_entry()
+        ### The operator may accept the robot before every source reported;
+        ### the request is kept and honoured once the sources are in.
+        if self.__edges.get("online"):
+            self.__online_requested = True
         if not (self.__devices_ready() and self.__keyboard_seen):
             if self.__elapsed_ns() >= self.__init_timeout_ns:
                 self.__logw(
@@ -335,10 +340,11 @@ class DualManipPolicyClient:
             self.__logger.logi(
                 "[node.init/ready] sources ready, press "
                 f"{self.__keys['online']} to accept the robot")
-        if self.__edges.get("online"):
+        if self.__online_requested:
             self.__logw(
                 "[node.init/online] robot accepted: "
                 f"key {self.__keys['online']} went down")
+            self.__online_requested = False
             self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
 
     def __stable_behavior(self) -> None:
@@ -415,7 +421,10 @@ class DualManipPolicyClient:
         if target is None:
             return
         self.__robot.send_ctrl(target=target)
-        if self.__elapsed_ns() >= self.__episode_ns:
+        ### The configuration documents zero as "no task timeout", so the
+        ### deadline is only enforced when one was actually configured.
+        if (self.__episode_ns > 0
+                and self.__elapsed_ns() >= self.__episode_ns):
             self.__logw(
                 "[node.task/timeout] back to stable: "
                 f"task ran {self.__params['max_episode_s']}s")
@@ -484,6 +493,7 @@ class DualManipPolicyClient:
         if self.__action_process is not None:
             self.__action_process.reset()
         self.__anchor_given = False
+        self.__online_requested = False
         self.__obs_count = 0
         self.__ctrl_stale_warned = False
         self.__last_obs_ns = 0
@@ -607,6 +617,11 @@ class DualManipPolicyClient:
                 f"key {self.__keys['exit']} went down")
             self.request_exit(reason=REASON_KEYBOARD_EXIT)
         self.__current_obs = self.__robot.read_obs()
+        if self.__state_machine.state != STATE_RUNNING:
+            ### A chunk that arrives outside a task describes a moment that
+            ### has passed by the time the task starts, so it is dropped
+            ### here instead of filling the link queue.
+            self.__policy_middleware.request_chunk()
         self.publish_inference_state(now_ns=now_ns)
 
     def __read_keys(self) -> None:

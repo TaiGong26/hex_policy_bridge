@@ -11,7 +11,7 @@ cameras:
     jpeg_quality: 90
   left_wrist:
     ros_cfg:
-      namespace: left_wrist
+      namespace: left
       subscribers:
         color_topic: image_color_raw
         depth_topic: null
@@ -21,7 +21,7 @@ cameras:
     jpeg_quality: 90
   right_wrist:
     ros_cfg:
-      namespace: right_wrist
+      namespace: right
       subscribers:
         color_topic: image_color_raw
         depth_topic: null
