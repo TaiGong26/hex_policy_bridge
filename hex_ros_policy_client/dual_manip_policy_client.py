@@ -148,11 +148,15 @@ class DualManipPolicyClient:
 
         A failure inside the block releases what was already started and
         leaves the node unstarted, so the loop never runs over half built
-        collaborators.
+        collaborators. The call is idempotent: a second call returns when
+        the assemblers were already built.
 
         Raises:
             ValueError: If the device table declares no camera.
         """
+        if self.__observation is not None:
+            return
+
         try:
             self.__robot.start()
 
