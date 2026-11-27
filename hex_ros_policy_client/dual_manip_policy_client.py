@@ -59,6 +59,7 @@ class DualManipPolicyClient:
 
     _MIDDLEWARE_QUEUE_MAX = 100
     _KEY_ROLES = ("online", "start", "end", "exit")
+    _DEVICE_STALE_FACTOR = 5
 
     def __init__(
         self,
@@ -106,6 +107,9 @@ class DualManipPolicyClient:
         self.__key_state: dict = {}
         self.__edges: dict = {}
         self.__keyboard_seen = False
+        self.__stale_source_warned = False
+        self.__ctrl_stale_warned = False
+        self.__ready_prompted = False
         self.__read_scalars()
 
     def start(self) -> None:
@@ -127,6 +131,9 @@ class DualManipPolicyClient:
             self.__state_since_ns = self.get_now_timestamp()
             self.__last_state = self.__state_machine.state
             self.__started = True
+            self.__logger.logi(
+                "[node.start/ready] components built, collecting sources "
+                f"in state {self.__state_machine.state}")
         except Exception as error:  # noqa: BLE001
             self.__logger.logw(
                 "[node.start/not_ready] node cannot start: "
@@ -223,6 +230,7 @@ class DualManipPolicyClient:
         if not camera_names:
             raise ValueError(
                 "device table declares no camera, so no frame can be anchored")
+
         freshness_ns = int(self.__params["data_freshness_ms"] * NS_PER_MS)
         observation = PrimaryObservationAssembly(
             params=PrimaryAssemblyParam(
@@ -231,6 +239,7 @@ class DualManipPolicyClient:
                 primary_camera=camera_names[0],
                 camera_skew_ns=freshness_ns,
             ))
+
         action_process = ActionWindowQuery(
             params=WindowQueryParam(
                 arm_names=arm_names,
@@ -250,9 +259,16 @@ class DualManipPolicyClient:
         self.__episode_ns = int(self.__params["max_episode_s"] * NS_PER_S)
         self.__freshness_ns = int(
             self.__params["data_freshness_ms"] * NS_PER_MS)
+        ### observation publish decimation (rate_ros / observation_rate_hz)
         rate = float(self.__params["observation_rate_hz"])
         control_rate = float(self.__params["rate_ros"])
-        self.__obs_divider = max(1, int(round(control_rate / rate)))
+        self.__obs_decim = max(1, int(round(control_rate / rate)))
+        self.__obs_period_ns = max(1, int(round(NS_PER_S / rate)))
+        ### A command cannot be fresher than the stream it is built from, so
+        ### the staleness limit never sits below three observation periods:
+        ### one late frame must not stop the loop, a stalled stream must.
+        self.__stale_limit_ns = max(self.__freshness_ns,
+                                    3 * self.__obs_period_ns)
         keys = {}
         for role in self._KEY_ROLES:
             letter = str(self.__params[f"key_{role}"])
@@ -314,6 +330,11 @@ class DualManipPolicyClient:
                     f"keyboard_ready={self.__keyboard_seen}")
                 self.request_exit(reason=REASON_INIT_TIMEOUT)
             return
+        if not self.__ready_prompted:
+            self.__ready_prompted = True
+            self.__logger.logi(
+                "[node.init/ready] sources ready, press "
+                f"{self.__keys['online']} to accept the robot")
         if self.__edges.get("online"):
             self.__logw(
                 "[node.init/online] robot accepted: "
@@ -339,7 +360,8 @@ class DualManipPolicyClient:
             self.__logw(
                 "[node.waiting/start] task started: "
                 f"key {self.__keys['start']} went down")
-            self.__last_obs_ns = self.get_now_timestamp()
+            self.__obs_count = 0
+            self.__last_obs_ns = 0
             self.__state_machine.transition_to(STATE_RUNNING)
 
     def __running_behavior(self) -> None:
@@ -354,16 +376,37 @@ class DualManipPolicyClient:
             self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
             return
         now_ns = self.get_now_timestamp()
+        source_limit_ns = self.__freshness_ns * self._DEVICE_STALE_FACTOR
+        stale_name, stale_age_ns = self.__stale_source(now_ns=now_ns)
+        if stale_age_ns > source_limit_ns:
+            if not self.__stale_source_warned:
+                self.__stale_source_warned = True
+                self.__logw(
+                    "[node.source/stale] back to stable: "
+                    f"{stale_name} has no sample for "
+                    f"{stale_age_ns / NS_PER_MS:.1f}ms, limit "
+                    f"{source_limit_ns / NS_PER_MS:.1f}ms")
+            self.__clear_episode()
+            self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+            return
+        self.__stale_source_warned = False
         self.__obs_count += 1
-        if self.__obs_count >= self.__obs_divider:
+        if self.__obs_count >= self.__obs_decim or self.__last_obs_ns == 0:
             self.__obs_count = 0
             self.__publish_observation(now_ns=now_ns)
+        if self.__last_obs_ns == 0:
+            ### No frame has been built in this episode yet, so there is no
+            ### age to compare; the assembly reports why it refused one.
+            return
         age_ns = now_ns - self.__last_obs_ns
-        if age_ns >= self.__freshness_ns:
-            self.__logw(
-                "[node.ctrl/stale] command dropped: "
-                f"observation age {age_ns / NS_PER_MS:.1f}ms "
-                f"> {self.__freshness_ns / NS_PER_MS:.1f}ms")
+        if age_ns >= self.__stale_limit_ns:
+            if not self.__ctrl_stale_warned:
+                self.__ctrl_stale_warned = True
+                self.__logw(
+                    "[node.ctrl/stale] command dropped: "
+                    f"observation age {age_ns / NS_PER_MS:.1f}ms "
+                    f"> {self.__stale_limit_ns / NS_PER_MS:.1f}ms, "
+                    "the line repeats only once per episode")
             return
         action_process = self.__action_process
         if action_process is None:
@@ -378,6 +421,51 @@ class DualManipPolicyClient:
                 f"task ran {self.__params['max_episode_s']}s")
             self.__clear_episode()
             self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+
+    def __stale_source(self, now_ns: int) -> tuple[str, int]:
+        """Return the stalest declared source and the age of its sample.
+
+        A source that stopped delivering would otherwise make every frame
+        wait for a sample that never arrives, so the node reports it here
+        instead of dropping frames forever.
+
+        Args:
+            now_ns (int): Time of this tick, in nanoseconds.
+
+        Returns:
+            tuple[str, int]: Name of the stalest source and the age of its
+            newest sample in nanoseconds; ``("", 0)`` when nothing is known.
+        """
+        worst_name = ""
+        worst_age_ns = 0
+        for samples in self.__current_obs.values():
+            for name, sample in (samples or {}).items():
+                stamp_ns = self.__sample_stamp(sample=sample)
+                if stamp_ns is None:
+                    continue
+                age_ns = now_ns - stamp_ns
+                if age_ns > worst_age_ns:
+                    worst_name = name
+                    worst_age_ns = age_ns
+        return worst_name, worst_age_ns
+
+    @staticmethod
+    def __sample_stamp(sample: Any) -> int | None:
+        """Return the stamp of one device sample.
+
+        Camera samples carry it on the colour frame, arm samples on the
+        observation itself.
+
+        Args:
+            sample (Any): One entry of ``read_obs()``.
+
+        Returns:
+            int | None: Stamp in nanoseconds, ``None`` when absent.
+        """
+        if sample is None:
+            return None
+        rgb = getattr(sample, "rgb", None)
+        return getattr(rgb, "ts_ns", None) or getattr(sample, "stamp_ns", None)
 
     def __exit_behavior(self) -> None:
         """Release every resource once the terminal state is entered."""
@@ -397,6 +485,7 @@ class DualManipPolicyClient:
             self.__action_process.reset()
         self.__anchor_given = False
         self.__obs_count = 0
+        self.__ctrl_stale_warned = False
         self.__last_obs_ns = 0
         self.__policy_middleware.request_chunk()
 
@@ -574,5 +663,5 @@ def _on_sigint(client: DualManipPolicyClient) -> Callable:
         Callable: Signal handler.
     """
     def handler(signum: int, frame: Any) -> None:
-        client.request_exit(reason=REASON_KEYBOARD_INTERRUPT)
+        client.request_exit(reason=REASON_KEYBOARD_EXIT)
     return handler

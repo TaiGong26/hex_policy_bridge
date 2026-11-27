@@ -24,6 +24,38 @@ _KEY_COLOR = "color_topic"
 _KEY_DEPTH = "depth_topic"
 
 
+def _copy_camera(observation: CameraObservation) -> CameraObservation:
+    """Copy one camera observation so no buffer is shared with the cache.
+
+    Args:
+        observation (CameraObservation): Observation returned earlier.
+
+    Returns:
+        CameraObservation: Deep copy of it.
+    """
+    depth = observation.depth
+    return CameraObservation(
+        rgb=_copy_image(image=observation.rgb),
+        depth=None if depth is None else _copy_image(image=depth))
+
+
+def _copy_image(image: ImageFrame) -> ImageFrame:
+    """Copy one image frame including its pixel buffer.
+
+    Args:
+        image (ImageFrame): Frame to copy.
+
+    Returns:
+        ImageFrame: Frame with its own buffer.
+    """
+    return ImageFrame(
+        ts_ns=image.ts_ns,
+        encoding=image.encoding,
+        width=image.width,
+        height=image.height,
+        data=image.data.copy())
+
+
 class CameraDevice(RosDeviceBase):
     """One colour camera with an optional depth stream.
 
@@ -104,6 +136,7 @@ class CameraDevice(RosDeviceBase):
         }
         
         self.__queues: dict[str, deque[tuple[int, Image]]] = {}
+        self.__cached: tuple[int, CameraObservation] | None = None
         
         super().__init__(
             name=name,
@@ -151,11 +184,14 @@ class CameraDevice(RosDeviceBase):
         try:
             if not color_queue:
                 return None
-            _, color_msg = color_queue[-1]
+            stamp_ns, color_msg = color_queue[-1]
             if drain:
                 color_queue.clear()
         except IndexError:
             return None
+        cached = self.__cached
+        if cached is not None and cached[0] == stamp_ns:
+            return _copy_camera(observation=cached[1])
         rgb_frame = self.__process_color(message=color_msg)
         if rgb_frame is None:
             return None
@@ -173,7 +209,9 @@ class CameraDevice(RosDeviceBase):
                     depth_msg = None
             if depth_msg is not None:
                 depth_frame = self.__process_depth(message=depth_msg)
-        return CameraObservation(rgb=rgb_frame, depth=depth_frame)
+        observation = CameraObservation(rgb=rgb_frame, depth=depth_frame)
+        self.__cached = (stamp_ns, observation)
+        return observation
 
     def __enqueue(self, stream: str, message: Image) -> None:
         """Insert an image into the queue ordered monotonically by stamp.

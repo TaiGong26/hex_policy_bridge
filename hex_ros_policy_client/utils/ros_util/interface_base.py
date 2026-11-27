@@ -24,7 +24,7 @@ class InterfaceBase(ABC):
 
         ### name
         self._name = name
-        print(f"#### InterfaceBase init: {self._name} ####")
+        print(f"#### InterfaceBase init: {self._name} ####", flush=True)
 
     def __del__(self):
         try:

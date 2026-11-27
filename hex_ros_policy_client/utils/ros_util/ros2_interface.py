@@ -18,6 +18,30 @@ from .interface_base import InterfaceBase
 
 _LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
 
+_LOG_COLOR = {
+    "d": "\033[34m",
+    "i": "\033[32m",
+    "w": "\033[33m",
+    "e": "\033[31m",
+}
+_COLOR_RESET = "\033[0m"
+
+
+def _tint(level: str, msg):
+    """Wrap one message in the colour of its level.
+
+    ``rcutils`` colours by severity on its own, but it paints debug green and
+    leaves info plain, so the wanted palette needs its own codes.
+
+    Args:
+        level (str): Level key of ``_LOG_COLOR``.
+        msg: Message or format string of the caller.
+
+    Returns:
+        str: Message wrapped in the codes of the level.
+    """
+    return f"{_LOG_COLOR[level]}{msg}{_COLOR_RESET}"
+
 
 class DataInterface(InterfaceBase):
 
@@ -192,16 +216,16 @@ class DataInterface(InterfaceBase):
         return _LoggerAdapter(self.__logger)
 
     def logd(self, msg, *args, **kwargs):
-        self.__logger.debug(msg, *args, **kwargs)
+        self.__logger.debug(_tint("d", msg), *args, **kwargs)
 
     def logi(self, msg, *args, **kwargs):
-        self.__logger.info(msg, *args, **kwargs)
+        self.__logger.info(_tint("i", msg), *args, **kwargs)
 
     def logw(self, msg, *args, **kwargs):
-        self.__logger.warning(msg, *args, **kwargs)
+        self.__logger.warning(_tint("w", msg), *args, **kwargs)
 
     def loge(self, msg, *args, **kwargs):
-        self.__logger.error(msg, *args, **kwargs)
+        self.__logger.error(_tint("e", msg), *args, **kwargs)
 
     def logf(self, msg, *args, **kwargs):
         self.__logger.fatal(msg, *args, **kwargs)
@@ -214,16 +238,16 @@ class _LoggerAdapter:
         self.__logger = logger
 
     def logd(self, msg, *args, **kwargs):
-        self.__logger.debug(msg, *args, **kwargs)
+        self.__logger.debug(_tint("d", msg), *args, **kwargs)
 
     def logi(self, msg, *args, **kwargs):
-        self.__logger.info(msg, *args, **kwargs)
+        self.__logger.info(_tint("i", msg), *args, **kwargs)
 
     def logw(self, msg, *args, **kwargs):
-        self.__logger.warning(msg, *args, **kwargs)
+        self.__logger.warning(_tint("w", msg), *args, **kwargs)
 
     def loge(self, msg, *args, **kwargs):
-        self.__logger.error(msg, *args, **kwargs)
+        self.__logger.error(_tint("e", msg), *args, **kwargs)
 
     def logf(self, msg, *args, **kwargs):
         self.__logger.fatal(msg, *args, **kwargs)
