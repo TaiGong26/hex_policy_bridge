@@ -130,6 +130,11 @@ class PolicyMiddleware:
         try:
             frame = unpack(payload=payload)
             check_frame(frame=frame, frame_type=DualArmActionManipFrame)
+            arm_mode = frame.get("arm_ctrl_mode")
+            if arm_mode not in ("pos",):
+                raise ValueError(
+                    f"arm_ctrl_mode={arm_mode!r} is not supported, "
+                    "only 'pos' is accepted")
             self.__logger.logd(
                 "[frame.schema/schema_valid] action frame accepted")
         except ValueError as error:
