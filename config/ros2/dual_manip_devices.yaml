@@ -3,7 +3,7 @@ cameras:
     ros_cfg:
       namespace: overhead
       subscribers:
-        color_topic: image_color_raw
+        color_topic: image_color_raw/compressed
     crop_mode: cover
     resize_w: 128
     resize_h: 128
@@ -12,7 +12,7 @@ cameras:
     ros_cfg:
       namespace: left
       subscribers:
-        color_topic: image_color_raw
+        color_topic: image_color_raw/compressed
     crop_mode: cover
     resize_w: 128
     resize_h: 128
@@ -21,7 +21,7 @@ cameras:
     ros_cfg:
       namespace: right
       subscribers:
-        color_topic: image_color_raw
+        color_topic: image_color_raw/compressed
         depth_topic: null
     crop_mode: cover
     resize_w: 128

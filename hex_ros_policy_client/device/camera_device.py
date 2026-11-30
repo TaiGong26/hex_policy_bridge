@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import bisect
+import threading
+import time
 from collections import deque
 from typing import Any, Callable
 
@@ -32,6 +34,15 @@ class CameraDevice(RosDeviceBase):
         PUBLISHER_SPECS (dict): Empty, a camera only listens.
     """
 
+    _WORKER_PERIOD_S = 0.01
+    
+    PUBLISHER_SPECS: dict[str, tuple] = {}
+    
+    SUBSCRIBER_SPECS = {
+        _KEY_COLOR: (CompressedImage, "on_color_states"),
+        # _KEY_DEPTH: (CompressedImage, "on_depth_states"),
+    }
+    
     @staticmethod
     def __copy_camera(
             observation: CameraObservation) -> CameraObservation:
@@ -66,12 +77,17 @@ class CameraDevice(RosDeviceBase):
             height=image.height,
             data=image.data.copy())
 
-    SUBSCRIBER_SPECS = {
-        _KEY_COLOR: (CompressedImage, "on_color_states"),
-        # _KEY_DEPTH: (CompressedImage, "on_depth_states"),
-    }
-    
-    PUBLISHER_SPECS: dict[str, tuple] = {}
+    @staticmethod
+    def __stamp_ns(stamp: Any) -> int:
+        """Turn a ROS stamp into nanoseconds.
+
+        Args:
+            stamp: ``builtin_interfaces/Time`` of one message header.
+
+        Returns:
+            int: Time in nanoseconds.
+        """
+        return stamp.sec * 1_000_000_000 + stamp.nanosec
 
     def __init__(
         self,
@@ -125,8 +141,15 @@ class CameraDevice(RosDeviceBase):
                 f"camera {name!r}: depth image not supported yet")
         if "depth_topic" in subscribers:
             subscribers.pop("depth_topic")
-        self.__queues: dict[str, deque[tuple[int, CompressedImage]]] = {}
-        self.__cached: tuple[int, CameraObservation] | None = None
+        self.__queues: dict[str, deque[tuple[int, str, bytes]]] = {}
+
+        # worker thread: decode + resize + encode off the main loop
+        self.__processed: tuple[int, CameraObservation] | None = None
+        self.__data_lock = threading.Lock()
+        self.__worker_stop = False
+        self.__proc_count_test = 0
+        self.__worker = threading.Thread(
+            target=self.__decode_worker, daemon=True)
         
         super().__init__(
             name=name,
@@ -138,6 +161,7 @@ class CameraDevice(RosDeviceBase):
         )
         
         self.__queues["color"] = deque(maxlen=30)
+        self.__worker.start()
         # if _KEY_DEPTH in self.subscribers:
         #     self.__queues["depth"] = deque(maxlen=30)
 
@@ -165,49 +189,90 @@ class CameraDevice(RosDeviceBase):
         # self.__enqueue(stream="depth", message=states)
         raise NotImplementedError("depth image not supported yet")
 
-    def get_obs(self, drain: bool = True) -> CameraObservation | None:
-        """Decode and package the latest observation from the queues.
+    def _wait_processed(self, timeout_s: float = 1.0) -> None:
+        """Block until the worker has processed at least one frame.
 
         Args:
-            drain (bool): When True, retrieves the latest element and clears
-                the queue; otherwise retains queue contents.
+            timeout_s (float): Maximum wait in seconds.
+        """
+        import time
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            with self.__data_lock:
+                if self.__proc_count_test > 0:
+                    return
+            time.sleep(0.001)
+
+    def get_obs(self, drain: bool = True) -> CameraObservation | None:
+        """Return the latest processed observation from the worker thread.
+
+        Args:
+            drain (bool): When True, marks the processed result as consumed
+                so the same frame is not returned twice; otherwise the
+                result is kept for repeated reads.
 
         Returns:
-            CameraObservation | None: Latest observation constructed from the
-            queue, or None if the color queue is empty or decode fails.
+            CameraObservation | None: Latest observation, or None if no
+            frame has been processed yet.
         """
-        color_queue = self.__queues["color"]
-        try:
-            if not color_queue:
+        with self.__data_lock:
+            processed = self.__processed
+            if processed is None:
                 return None
-            stamp_ns, color_msg = color_queue[-1]
+            stamp_ns, observation = processed
             if drain:
-                color_queue.clear()
-        except IndexError:
-            return None
-        cached = self.__cached
-        if cached is not None and cached[0] == stamp_ns:
-            return self.__copy_camera(observation=cached[1])
-        rgb_frame = self.__process_color(message=color_msg)
-        if rgb_frame is None:
-            return None
-        
-        # depth_frame: ImageFrame | None = None
-        # if _KEY_DEPTH in self.subscribers:
-        #     depth_msg: CompressedImage | None = None
-        #     depth_queue = self.__queues.get("depth")
-        #     if depth_queue:
-        #         try:
-        #             _, depth_msg = depth_queue[-1]
-        #             if drain:
-        #                 depth_queue.clear()
-        #         except IndexError:
-        #             depth_msg = None
-        #     if depth_msg is not None:
-        #         depth_frame = self.__process_depth(message=depth_msg)
-        observation = CameraObservation(rgb=rgb_frame, depth=None)
-        self.__cached = (stamp_ns, observation)
+                self.__processed = None
         return self.__copy_camera(observation=observation)
+
+    def stop(self) -> None:
+        """Stop the worker thread and release resources.
+
+        Sets the stop flag, waits for the worker to exit, then drops the
+        queue and the processed result so no buffer is held after shutdown.
+        Idempotent.
+        """
+        self.__worker_stop = True
+        if self.__worker.is_alive():
+            self.__worker.join(timeout=2.0)
+        self.__queues.get("color", deque()).clear()
+        self.__processed = None
+
+    def __decode_worker(self) -> None:
+        """Decode, resize and re-encode frames at a fixed cadence.
+
+        The loop wakes every ``_WORKER_PERIOD_S`` (10ms, 100Hz). When the
+        queue holds a frame whose stamp differs from the last processed one,
+        it is decoded and stored; otherwise the tick is a no-op. This keeps
+        the thread off the CPU when no new frame arrived, without creating
+        a fresh Event object on every iteration.
+        """
+        last_stamp_ns = -1
+        while not self.__worker_stop:
+            time.sleep(self._WORKER_PERIOD_S)
+            
+
+            color_queue = self.__queues.get("color")
+            if color_queue is None or not color_queue:
+                continue
+
+            stamp_ns, fmt, raw_data = color_queue[-1]
+            if stamp_ns == last_stamp_ns:
+                continue
+
+            rgb_frame = self.__process_color(
+                stamp_ns=stamp_ns, fmt=fmt, raw_data=raw_data)
+            if rgb_frame is None:
+                with self.__data_lock:
+                    self.__proc_count_test += 1
+                last_stamp_ns = stamp_ns
+                continue
+
+            last_stamp_ns = stamp_ns
+            observation = CameraObservation(rgb=rgb_frame, depth=None)
+            with self.__data_lock:
+                self.__processed = (stamp_ns, observation)
+                self.__proc_count_test += 1
+                
 
     def __enqueue(self, stream: str, message: CompressedImage) -> None:
         """Insert one compressed image into the queue ordered by stamp.
@@ -217,8 +282,11 @@ class CameraDevice(RosDeviceBase):
             message (CompressedImage): Message to store.
         """
         queue = self.__queues[stream]
-        ts_ns = _stamp_ns(stamp=message.header.stamp)
-        item = (ts_ns, message)
+        ts_ns = self.__stamp_ns(stamp=message.header.stamp)
+
+        # copy the data buffer so the worker is safe even if ROS reclaims
+        # the original message before decode runs
+        item = (ts_ns, message.format, bytes(message.data))
         if not queue or ts_ns >= queue[-1][0]:
             queue.append(item)
             return
@@ -226,18 +294,22 @@ class CameraDevice(RosDeviceBase):
         index = bisect.bisect_right(timestamps, ts_ns)
         queue.insert(index, item)
 
-    def __process_color(self, message: CompressedImage) -> ImageFrame | None:
+    def __process_color(
+        self, stamp_ns: int, fmt: str, raw_data: bytes,
+    ) -> ImageFrame | None:
         """Decode, resize and re-encode one compressed colour image.
 
         Args:
-            message (CompressedImage): Source compressed colour image.
+            stamp_ns (int): Stamp of the source frame, in nanoseconds.
+            fmt (str): Format string carried from the source message.
+            raw_data (bytes): Compressed JPEG bytes of the source frame.
 
         Returns:
             ImageFrame | None: Resized JPEG frame with the source ``format``
             as its encoding, or None on failure.
         """
         try:
-            raw = np.frombuffer(bytes(message.data), dtype=np.uint8)
+            raw = np.frombuffer(raw_data, dtype=np.uint8)
             image = cv2.imdecode(raw, cv2.IMREAD_COLOR)
             if image is None:
                 raise ValueError("jpeg decode returned None")
@@ -252,8 +324,8 @@ class CameraDevice(RosDeviceBase):
                 f"dropped: {error}")
             return None
         return ImageFrame(
-            ts_ns=_stamp_ns(stamp=message.header.stamp),
-            encoding=message.format,
+            ts_ns=stamp_ns,
+            encoding=fmt,
             width=prepared.shape[1],
             height=prepared.shape[0],
             data=payload.copy(),
@@ -351,14 +423,3 @@ class CameraDevice(RosDeviceBase):
         if not ok:
             raise ValueError("jpeg encoding failed")
         return np.frombuffer(buffer.tobytes(), dtype=np.uint8)
-
-def _stamp_ns(stamp: Any) -> int:
-    """Turn a ROS stamp into nanoseconds.
-
-    Args:
-        stamp: ``builtin_interfaces/Time`` of one message header.
-
-    Returns:
-        int: Time in nanoseconds.
-    """
-    return stamp.sec * 1_000_000_000 + stamp.nanosec

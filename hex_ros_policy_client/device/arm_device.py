@@ -228,6 +228,18 @@ class HexArmDevice(RosDeviceBase):
         self.__cached = (stamp_ns, observation)
         return self.__copy_arm(observation=observation)
 
+    def stop(self) -> None:
+        """Release resources owned by this device.
+
+        Drops the state queue, the cached observation, the last MIT target
+        and the current state reference, so no ROS message buffer or numpy
+        array is held after shutdown.
+        """
+        self.__queue.clear()
+        self.__cached = None
+        self.__last_target = None
+        self.__current_states = None
+
     def send_ctrl(
         self,
         arm_command: ArmCommand,

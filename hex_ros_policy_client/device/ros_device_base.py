@@ -94,6 +94,10 @@ class RosDeviceBase(ABC):
             Any: Latest observation, or ``None`` before the first message.
         """
 
+    @abstractmethod
+    def stop(self) -> None:
+        """Release background resources owned by this device."""
+
     
     @property
     def name(self) -> str:

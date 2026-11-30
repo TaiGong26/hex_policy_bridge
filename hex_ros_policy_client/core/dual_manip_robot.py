@@ -84,10 +84,15 @@ class DualManipRobot:
     def stop(self) -> None:
         """Release every device.
 
-        The call is idempotent. The endpoints belong to the node that created
-        them, so nothing is released here; the devices and their names are
-        dropped, which is what makes a later start build them again.
+        Calls ``stop`` on each device that owns a background resource, then
+        drops the references. The endpoints belong to the node that created
+        them, so nothing else is released here; the devices and their names
+        are dropped, which is what makes a later start build them again.
         """
+        if self.__devices is not None:
+            for section in self.__devices.values():
+                for device in section.values():
+                    device.stop()
         self.__devices = None
         self.device_names = {}
 
