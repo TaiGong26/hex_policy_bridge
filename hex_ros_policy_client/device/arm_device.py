@@ -357,9 +357,46 @@ class HexArmDevice(RosDeviceBase):
         msg_arm_ctrl.grav = Vector3Msg(x=grav[0], y=grav[1], z=grav[2])
 
         if mode == HexRosRoboArmCtrl.CTRL_MODE_JNT:
+            # pos mode uses MIT interpolation locally instead of sending
+            # the raw target and letting the driver ramp
+            msg_arm_ctrl.ctrl_mode = HexRosRoboArmCtrl.CTRL_MODE_MIT
+            dof = 0
             if command.pos is not None:
-                msg_arm_ctrl.jnt.pos = np.asarray(
-                    command.pos, dtype=float).ravel().tolist()
+                pos_arr = np.asarray(command.pos, dtype=float).ravel()
+                pos = self.__interpolate_mit_pos(
+                    command_pos=pos_arr,
+                    target_time_ns=target_time_ns,
+                )
+                if pos is None:
+                    self._logger.logw(
+                        f"[arm.{self._name}/mit_no_start] arm command dropped: "
+                        "no measured state to ramp from")
+                    return None
+
+                msg_arm_ctrl.jnt.pos = pos
+                dof = len(pos)
+            if command.vel is not None:
+                msg_arm_ctrl.jnt.vel = np.asarray(
+                    command.vel, dtype=float).ravel().tolist()
+            elif dof > 0:
+                msg_arm_ctrl.jnt.vel = [0.0] * dof
+            if command.eff is not None:
+                msg_arm_ctrl.jnt.eff = np.asarray(
+                    command.eff, dtype=float).ravel().tolist()
+            elif dof > 0:
+                msg_arm_ctrl.jnt.eff = [0.0] * dof
+            kp = (
+                np.asarray(command.kp, dtype=float).ravel().tolist()
+                if command.kp is not None else arm_params["kp"]
+            )
+            kd = (
+                np.asarray(command.kd, dtype=float).ravel().tolist()
+                if command.kd is not None else arm_params["kd"]
+            )
+            if kp is not None:
+                msg_arm_ctrl.jnt.kp = kp
+            if kd is not None:
+                msg_arm_ctrl.jnt.kd = kd
         elif mode == HexRosRoboArmCtrl.CTRL_MODE_EE:
             if command.pose is not None:
                 pose = command.pose
@@ -447,26 +484,26 @@ class HexArmDevice(RosDeviceBase):
 
         last_target_time_ns, last_target_pos = last_target
 
-        blended = linear_interpolate(
-            start=last_target_pos,
-            target=command_pos,
-            elapsed_ns=self._now_fn() - last_target_time_ns,
-            duration_ns=target_time_ns - last_target_time_ns,
-        )
-
-        # # limit the blended position
-        # measured = self.__current_states
-        # if measured is None:
-        #     return None
-        # stamp_ns, message = measured
-        # blended = self.__limit_mit_pos(
-        #     blended=blended,
-        #     measured_pos=np.asarray(
-        #         message.manip_state.arm_state.jnt.position,
-        #         dtype=float).ravel(),
-        #     travel_ns=self._now_fn() - stamp_ns,
+        # # linear interpolation
+        # blended = linear_interpolate(
+        #     start=last_target_pos,
+        #     target=command_pos,
+        #     elapsed_ns=self._now_fn() - last_target_time_ns,
+        #     duration_ns=target_time_ns - last_target_time_ns,
         # )
 
+        # limit the command position against the measured position
+        measured = self.__current_states
+        if measured is None:
+            return None
+        measured_stamp_ns, measured_message = measured
+        blended = self.__limit_mit_pos(
+            blended=command_pos,
+            measured_pos=np.asarray(
+                measured_message.manip_state.arm_state.jnt.position,
+                dtype=float).ravel(),
+            travel_ns=self._now_fn() - measured_stamp_ns,
+        )
 
         self.__last_target = (target_time_ns, command_pos.copy())
         return blended.ravel().tolist()

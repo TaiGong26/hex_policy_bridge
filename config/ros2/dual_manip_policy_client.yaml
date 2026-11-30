@@ -27,9 +27,9 @@ dual_manip_policy_client:
     anchor_tolerance_ms: 100.0
 
     # Policy link keys.
-    observation_topic: policy/observation
-    inference_topic: policy/inference
-    action_topic: policy/action
+    observation_topic: policy/dual/observation
+    inference_topic: policy/dual/inference
+    action_topic: policy/dual/action
 
     # Keyboard keys, one lowercase letter each, read from
     # teleop_keyboard_state and taken on the press edge only.

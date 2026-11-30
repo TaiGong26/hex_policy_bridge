@@ -17,10 +17,8 @@ import numpy as np
 from ...struct.device_struct import (
     ArmObservation,
     ArmState,
-    CameraObservation,
     DeviceObservationFrame,
     GripState,
-    ImageFrame,
 )
 from ...struct.geom_struct import Pose, Quaternion, Vector3
 from ...utils import linear_interpolate, pose_interpolate
@@ -151,9 +149,7 @@ class ObservationFrameAssemblyBase(ABC):
         )
         for device_name, camera_sample in latest_observation[
                 "camera"].items():
-            assembled_frame["camera"][device_name] = (
-                self.__copy_camera_for_output(
-                    camera_sample=camera_sample))
+            assembled_frame["camera"][device_name] = camera_sample
         for device_name, arm_sample in latest_observation["arm"].items():
             if arm_sample is None or arm_sample.arm_state is None:
                 self._logger.logw(
@@ -281,48 +277,6 @@ class ObservationFrameAssemblyBase(ABC):
             stamp_ns=target_ns,
             arm_state=single.arm_state,
             grip_state=single.grip_state,
-        )
-
-    @staticmethod
-    def __copy_camera_for_output(
-            camera_sample: CameraObservation | None
-    ) -> CameraObservation | None:
-        """Copy one camera sample so the output frame owns its buffers.
-
-        Args:
-            camera_sample (CameraObservation | None): Sample kept in the
-            history.
-
-        Returns:
-            CameraObservation | None: Sample whose images are new arrays,
-            ``None`` when there was no sample.
-        """
-        if camera_sample is None:
-            return None
-        return CameraObservation(
-            rgb=ObservationFrameAssemblyBase.__copy_image_for_output(
-                image=camera_sample.rgb),
-            depth=None if camera_sample.depth is None
-            else ObservationFrameAssemblyBase.__copy_image_for_output(
-                image=camera_sample.depth),
-        )
-
-    @staticmethod
-    def __copy_image_for_output(image: ImageFrame) -> ImageFrame:
-        """Copy one image so the output frame owns its pixel buffer.
-
-        Args:
-            image (ImageFrame): Image kept in the history.
-
-        Returns:
-            ImageFrame: Same stamp, encoding and geometry, with a new buffer.
-        """
-        return ImageFrame(
-            ts_ns=image.ts_ns,
-            encoding=image.encoding,
-            width=image.width,
-            height=image.height,
-            data=image.data.copy(),
         )
 
     @staticmethod

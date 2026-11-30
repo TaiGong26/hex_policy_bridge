@@ -17,6 +17,7 @@ import numpy as np
 from sensor_msgs.msg import CompressedImage
 
 from ..struct.device_struct import CameraObservation, ImageFrame
+from ..utils.probe import probe
 from .ros_device_base import RosDeviceBase
 
 CROP_MODES = ("cover", "resize")
@@ -172,6 +173,7 @@ class CameraDevice(RosDeviceBase):
             states (CompressedImage): ROS CompressedImage of the colour
             stream.
         """
+        probe.tick("cam_in")
         self.__enqueue(stream="color", message=states)
 
     def on_depth_states(self, states: CompressedImage) -> None:
@@ -259,14 +261,17 @@ class CameraDevice(RosDeviceBase):
             if stamp_ns == last_stamp_ns:
                 continue
 
+            _dec_t0 = time.monotonic_ns()
             rgb_frame = self.__process_color(
                 stamp_ns=stamp_ns, fmt=fmt, raw_data=raw_data)
+            probe.record_span("cam_decode", time.monotonic_ns() - _dec_t0)
             if rgb_frame is None:
                 with self.__data_lock:
                     self.__proc_count_test += 1
                 last_stamp_ns = stamp_ns
                 continue
 
+            probe.tick("cam_proc")
             last_stamp_ns = stamp_ns
             observation = CameraObservation(rgb=rgb_frame, depth=None)
             with self.__data_lock:
