@@ -4,29 +4,16 @@ cameras:
       namespace: overhead
       subscribers:
         color_topic: image_color_raw/compressed
-    crop_mode: cover
-    resize_w: 128
-    resize_h: 128
-    jpeg_quality: 90
   left_wrist:
     ros_cfg:
       namespace: left
       subscribers:
         color_topic: image_color_raw/compressed
-    crop_mode: cover
-    resize_w: 128
-    resize_h: 128
-    jpeg_quality: 90
   right_wrist:
     ros_cfg:
       namespace: right
       subscribers:
         color_topic: image_color_raw/compressed
-        depth_topic: null
-    crop_mode: cover
-    resize_w: 128
-    resize_h: 128
-    jpeg_quality: 90
 
 arms:
   left:
