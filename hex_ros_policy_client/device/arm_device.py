@@ -32,16 +32,6 @@ from ..utils.math_util.interpolation import linear_interpolate, pos_lim
 from .ros_device_base import RosDeviceBase
 
 DEFAULT_QUEUE_CAPACITY = 30
-DEFAULT_ARM_LIM_VEL = 0.5
-DEFAULT_ARM_LIM_ACC = 50.0
-DEFAULT_GRAV = (0.0, 0.0, -9.81)
-DEFAULT_GRIP_LIM_POS = (0.0, 1.0)
-DEFAULT_GRIP_LIM_VEL = 1.0
-DEFAULT_GRIP_LIM_EFF = 1.0
-GRIP_NORM_RANGE = (-1.0, 1.0)
-
-_KEY_STATE = "state_topic"
-_KEY_CTRL = "ctrl_topic"
 
 
 class HexArmDevice(RosDeviceBase):
@@ -56,6 +46,36 @@ class HexArmDevice(RosDeviceBase):
         PUBLISHER_SPECS (dict): Entry key to message type.
         REQUIRED_KEYS (tuple): Required top-level table keys.
     """
+
+    _KEY_STATE = "state_topic"
+    _KEY_CTRL = "ctrl_topic"
+    
+    _DEFAULT_ARM_ERR_LIMIT = 0.1
+    _DEFAULT_ARM_LIM_VEL = 0.5
+    _DEFAULT_ARM_LIM_ACC = 50.0
+    _DEFAULT_GRAV = (0.0, 0.0, -9.81)
+    _DEFAULT_GRIP_LIM_POS = (0.0, 1.0)
+    _DEFAULT_GRIP_LIM_VEL = 1.0
+    _DEFAULT_GRIP_LIM_EFF = 1.0
+    _GRIP_NORM_RANGE = (-1.0, 1.0)
+
+    REQUIRED_KEYS = ("ros_cfg", "arm_cfg", "grip_cfg")
+    SUBSCRIBER_SPECS = {
+        _KEY_STATE: (HexRosRoboManipStateStamped, "on_states"),
+    }
+    PUBLISHER_SPECS = {
+        _KEY_CTRL: (HexRosRoboManipCtrlStamped,),
+    }
+
+    _ARM_MODE_TABLE = {
+        ARM_CTRL_MODES[0]: HexRosRoboArmCtrl.CTRL_MODE_JNT,
+        ARM_CTRL_MODES[1]: HexRosRoboArmCtrl.CTRL_MODE_EE,
+        ARM_CTRL_MODES[2]: HexRosRoboArmCtrl.CTRL_MODE_MIT,
+    }
+    _GRIP_MODE_TABLE = {
+        GRIP_CTRL_MODES[0]: HexRosRoboGripCtrl.CTRL_MODE_JNT,
+        GRIP_CTRL_MODES[1]: HexRosRoboGripCtrl.CTRL_MODE_TAU,
+    }
 
     @staticmethod
     def __copy_arm(
@@ -82,24 +102,6 @@ class HexArmDevice(RosDeviceBase):
                 grip_vel=grip.grip_vel.copy(),
                 grip_eff=grip.grip_eff.copy()))
 
-    REQUIRED_KEYS = ("ros_cfg", "arm_cfg", "grip_cfg")
-    SUBSCRIBER_SPECS = {
-        _KEY_STATE: (HexRosRoboManipStateStamped, "on_states"),
-    }
-    PUBLISHER_SPECS = {
-        _KEY_CTRL: (HexRosRoboManipCtrlStamped,),
-    }
-
-    _ARM_MODE_TABLE = {
-        ARM_CTRL_MODES[0]: HexRosRoboArmCtrl.CTRL_MODE_JNT,
-        ARM_CTRL_MODES[1]: HexRosRoboArmCtrl.CTRL_MODE_EE,
-        ARM_CTRL_MODES[2]: HexRosRoboArmCtrl.CTRL_MODE_MIT,
-    }
-    _GRIP_MODE_TABLE = {
-        GRIP_CTRL_MODES[0]: HexRosRoboGripCtrl.CTRL_MODE_JNT,
-        GRIP_CTRL_MODES[1]: HexRosRoboGripCtrl.CTRL_MODE_TAU,
-    }
-    _DEFAULT_ARM_ERR_LIMIT = 0.05
 
     def __init__(
         self,
@@ -129,9 +131,9 @@ class HexArmDevice(RosDeviceBase):
         arm_cfg = params.get("arm_cfg", {})
         grip_cfg = params.get("grip_cfg", {})
 
-        raw_grip_lim = grip_cfg.get("lim_pos", DEFAULT_GRIP_LIM_POS)
+        raw_grip_lim = grip_cfg.get("lim_pos", self._DEFAULT_GRIP_LIM_POS)
         lim_pos = (float(raw_grip_lim[0]), float(raw_grip_lim[1]))
-        grav_vals = arm_cfg.get("grav", DEFAULT_GRAV)
+        grav_vals = arm_cfg.get("grav", self._DEFAULT_GRAV)
         grav = (float(grav_vals[0]), float(grav_vals[1]), float(grav_vals[2]))
         stable_pos_raw = arm_cfg.get("stable_position")
         stable_position = (
@@ -151,8 +153,10 @@ class HexArmDevice(RosDeviceBase):
 
         self.__params: dict[str, Any] = {
             "arm": {
-                "lim_vel": float(arm_cfg.get("lim_vel", DEFAULT_ARM_LIM_VEL)),
-                "lim_acc": float(arm_cfg.get("lim_acc", DEFAULT_ARM_LIM_ACC)),
+                "lim_vel": float(
+                    arm_cfg.get("lim_vel", self._DEFAULT_ARM_LIM_VEL)),
+                "lim_acc": float(
+                    arm_cfg.get("lim_acc", self._DEFAULT_ARM_LIM_ACC)),
                 "err_limit": float(
                     arm_cfg.get("err_limit", self._DEFAULT_ARM_ERR_LIMIT)),
                 "grav": grav,
@@ -163,9 +167,9 @@ class HexArmDevice(RosDeviceBase):
             "grip": {
                 "lim_pos": lim_pos,
                 "lim_vel": float(
-                    grip_cfg.get("lim_vel", DEFAULT_GRIP_LIM_VEL)),
+                    grip_cfg.get("lim_vel", self._DEFAULT_GRIP_LIM_VEL)),
                 "lim_eff": float(
-                    grip_cfg.get("lim_eff", DEFAULT_GRIP_LIM_EFF)),
+                    grip_cfg.get("lim_eff", self._DEFAULT_GRIP_LIM_EFF)),
             },
         }
         self.__queue: deque[tuple[int, HexRosRoboManipStateStamped]] = (
@@ -174,6 +178,7 @@ class HexArmDevice(RosDeviceBase):
         self.__cached: tuple[int, ArmObservation] | None = None
         self.__last_target: tuple[int, np.ndarray] | None = None
         self.__current_states: HexRosRoboManipStateStamped | None = None
+        self.__stable_deadline_ns: int | None = None
 
         super().__init__(
             name=name,
@@ -183,7 +188,7 @@ class HexArmDevice(RosDeviceBase):
             logger=logger,
             now_fn=now_fn,
         )
-        self.__publisher = self.publishers[_KEY_CTRL]
+        self.__publisher = self.publishers[self._KEY_CTRL]
 
     def on_states(self, message: HexRosRoboManipStateStamped) -> None:
         """Enqueue one raw state message maintaining monotonic timestamp order.
@@ -239,6 +244,7 @@ class HexArmDevice(RosDeviceBase):
         self.__cached = None
         self.__last_target = None
         self.__current_states = None
+        self.__stable_deadline_ns = None
 
     def send_ctrl(
         self,
@@ -262,6 +268,29 @@ class HexArmDevice(RosDeviceBase):
         if arm_command is None:
             raise ValueError(
                 f"arm {self._name!r}: arm_command cannot be None")
+
+        # update last
+        target = np.asarray(arm_command.pos, dtype=float).ravel()
+        
+        if self.__last_target is None:
+            if not self.__current_states:
+                self._logger.logw(
+                    f"[arm.{self._name}/send_ctrl] arm command dropped: "
+                    "no state to ramp from")
+                return None
+            stamp_ns, message = self.__current_states
+            self.__last_target = (
+                stamp_ns,
+                np.asarray(
+                    message.manip_state.arm_state.jnt.position,
+                    dtype=float
+                ).ravel()
+            )
+            
+        if (float(np.linalg.norm(np.abs(target - self.__last_target[1]))) < 0.05):
+            self.__last_target = (self._now_fn(), target.copy())
+            
+        # build ctrl message
         arm_ctrl = self.__build_arm_ctrl(
             command=arm_command,
             target_time_ns=target_time_ns,
@@ -308,21 +337,31 @@ class HexArmDevice(RosDeviceBase):
                 f"arm reports {len(measured)} joints but stable_position "
                 f"has {len(goal_pos)}")
             return False
+
+        if self.__stable_deadline_ns == None:
+            now_ns = self._now_fn()
+            self.__stable_deadline_ns = now_ns + duration_ns
+            self.__last_target = (now_ns, measured.copy())
+        
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos),
-            target_time_ns=self._now_fn() + duration_ns,
+            target_time_ns=self.__stable_deadline_ns,
         )
-        return float(np.linalg.norm(measured - goal_pos)) < arrive_threshold
+        
+        arrived = float(np.linalg.norm(measured - goal_pos)) < arrive_threshold
+        if arrived:
+            self.__stable_deadline_ns = None                  
+        
+        return arrived
 
     def hold_position(self) -> None:
         """Re-send the stable pose without a target time."""
+        self.__stable_deadline_ns = None        
         goal_pos = self.__stable_pos()
         if goal_pos is None:
             return
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos))
-
-
 
     def __build_arm_ctrl(
         self,
@@ -357,53 +396,52 @@ class HexArmDevice(RosDeviceBase):
         msg_arm_ctrl.grav = Vector3Msg(x=grav[0], y=grav[1], z=grav[2])
 
         if mode == HexRosRoboArmCtrl.CTRL_MODE_JNT:
-            # original pos handling, kept for reference
-            if command.pos is not None:
-                msg_arm_ctrl.jnt.pos = np.asarray(
-                    command.pos, dtype=float).ravel().tolist()
-
-            # # pos mode uses MIT interpolation locally instead of sending
-            # # the raw target and letting the driver ramp
-            # msg_arm_ctrl.ctrl_mode = HexRosRoboArmCtrl.CTRL_MODE_MIT
-            # dof = 0
+            # # original pos handling, kept for reference
             # if command.pos is not None:
-            #     pos_arr = np.asarray(command.pos, dtype=float).ravel()
-            #     pos = self.__interpolate_mit_pos(
-            #         command_pos=pos_arr,
-            #         target_time_ns=target_time_ns,
-            #     )
-            #     if pos is None:
-            #         self._logger.logw(
-            #             f"[arm.{self._name}/mit_no_start] arm command dropped: "
-            #             "no measured state to ramp from")
-            #         return None
+            #     msg_arm_ctrl.jnt.pos = np.asarray(
+            #         command.pos, dtype=float).ravel().tolist()
 
-            #     msg_arm_ctrl.jnt.pos = pos
-            #     dof = len(pos)
-            # if command.vel is not None:
-            #     msg_arm_ctrl.jnt.vel = np.asarray(
-            #         command.vel, dtype=float).ravel().tolist()
-            # elif dof > 0:
-            #     msg_arm_ctrl.jnt.vel = [0.0] * dof
-            # if command.eff is not None:
-            #     msg_arm_ctrl.jnt.eff = np.asarray(
-            #         command.eff, dtype=float).ravel().tolist()
-            # elif dof > 0:
-            #     msg_arm_ctrl.jnt.eff = [0.0] * dof
-            # kp = (
-            #     np.asarray(command.kp, dtype=float).ravel().tolist()
-            #     if command.kp is not None else arm_params["kp"]
-            # )
-            # kd = (
-            #     np.asarray(command.kd, dtype=float).ravel().tolist()
-            #     if command.kd is not None else arm_params["kd"]
-            # )
-            # if kp is not None:
-            #     msg_arm_ctrl.jnt.kp = kp
-            # if kd is not None:
-            #     msg_arm_ctrl.jnt.kd = kd
-                
-                
+            # pos mode uses MIT interpolation locally instead of sending
+            # the raw target and letting the driver ramp
+            msg_arm_ctrl.ctrl_mode = HexRosRoboArmCtrl.CTRL_MODE_MIT
+            dof = 0
+            if command.pos is not None:
+                pos_arr = np.asarray(command.pos, dtype=float).ravel()
+                pos = self.__interpolate_mit_pos(
+                    command_pos=pos_arr,
+                    target_time_ns=target_time_ns,
+                )
+                if pos is None:
+                    self._logger.logw(
+                        f"[arm.{self._name}/mit_no_start] arm command dropped: "
+                        "no measured state to ramp from")
+                    return None
+
+                msg_arm_ctrl.jnt.pos = pos
+                dof = len(pos)
+            if command.vel is not None:
+                msg_arm_ctrl.jnt.vel = np.asarray(
+                    command.vel, dtype=float).ravel().tolist()
+            elif dof > 0:
+                msg_arm_ctrl.jnt.vel = [0.0] * dof
+            if command.eff is not None:
+                msg_arm_ctrl.jnt.eff = np.asarray(
+                    command.eff, dtype=float).ravel().tolist()
+            elif dof > 0:
+                msg_arm_ctrl.jnt.eff = [0.0] * dof
+            kp = (
+                np.asarray(command.kp, dtype=float).ravel().tolist()
+                if command.kp is not None else arm_params["kp"]
+            )
+            kd = (
+                np.asarray(command.kd, dtype=float).ravel().tolist()
+                if command.kd is not None else arm_params["kd"]
+            )
+            if kp is not None:
+                msg_arm_ctrl.jnt.kp = kp
+            if kd is not None:
+                msg_arm_ctrl.jnt.kd = kd
+
         elif mode == HexRosRoboArmCtrl.CTRL_MODE_EE:
             if command.pose is not None:
                 pose = command.pose
@@ -452,7 +490,7 @@ class HexArmDevice(RosDeviceBase):
                 msg_arm_ctrl.jnt.kp = kp
             if kd is not None:
                 msg_arm_ctrl.jnt.kd = kd
-                
+
         return msg_arm_ctrl
 
     def __interpolate_mit_pos(
@@ -473,47 +511,42 @@ class HexArmDevice(RosDeviceBase):
                 nanoseconds.
 
         Returns:
-            list[float]: Position to publish; the command itself when it has
-            no target time, or when neither a target nor a measured state is
-            known.
+            list[float] | None: Position to publish; the command itself when
+            it has no target time, or ``None`` when the blend has no start
+            to ramp from, which drops the command.
         """
         if target_time_ns is None:
             return command_pos.ravel().tolist()
+        
+        
+        # linear interpolation
         last_target = self.__last_target
-
-        if last_target is None:
-            if not self.__current_states:
-                return None
-            stamp_ns, message = self.__current_states
-            last_target = (stamp_ns, 
-                           np.asarray(
-                                message.manip_state.arm_state.jnt.position,
-                                dtype=float).ravel())
-
+        if last_target is None or last_target[0] is None:
+            self._logger.logw(
+                f"[arm.{self._name}/mit_no_anchor] arm command dropped: "
+                "the anchor carries no start time")
+            return None
         last_target_time_ns, last_target_pos = last_target
-
-        # # linear interpolation
-        # blended = linear_interpolate(
-        #     start=last_target_pos,
-        #     target=command_pos,
-        #     elapsed_ns=self._now_fn() - last_target_time_ns,
-        #     duration_ns=target_time_ns - last_target_time_ns,
+        blended = linear_interpolate(
+            start=last_target_pos,
+            target=command_pos,
+            elapsed_ns=self._now_fn() - last_target_time_ns,
+            duration_ns=target_time_ns - last_target_time_ns,
+        )
+   
+        # # limit the command position against the measured position
+        # measured = self.__current_states
+        # if measured is None:
+        #     return None
+        # measured_stamp_ns, measured_message = measured
+        # blended = self.__limit_mit_pos(
+        #     blended=command_pos,
+        #     measured_pos=np.asarray(
+        #         measured_message.manip_state.arm_state.jnt.position,
+        #         dtype=float).ravel(),
+        #     travel_ns=self._now_fn() - measured_stamp_ns,
         # )
 
-        # limit the command position against the measured position
-        measured = self.__current_states
-        if measured is None:
-            return None
-        measured_stamp_ns, measured_message = measured
-        blended = self.__limit_mit_pos(
-            blended=command_pos,
-            measured_pos=np.asarray(
-                measured_message.manip_state.arm_state.jnt.position,
-                dtype=float).ravel(),
-            travel_ns=self._now_fn() - measured_stamp_ns,
-        )
-
-        self.__last_target = (target_time_ns, command_pos.copy())
         return blended.ravel().tolist()
 
     def __limit_mit_pos(
@@ -538,7 +571,7 @@ class HexArmDevice(RosDeviceBase):
             ``measured_pos``.
         """
         err_limit = max(
-            0.05,
+            self.__params["arm"]["err_limit"],
             self.__params["arm"]["lim_vel"]
             * max(travel_ns, 0) / 1_000_000_000,
         )
@@ -656,11 +689,11 @@ class HexArmDevice(RosDeviceBase):
         """
         low, high = self.__params["grip"]["lim_pos"]
         clipped = min(
-            max(normalized_position, GRIP_NORM_RANGE[0]),
-            GRIP_NORM_RANGE[1],
+            max(normalized_position, self._GRIP_NORM_RANGE[0]),
+            self._GRIP_NORM_RANGE[1],
         )
-        span = (clipped - GRIP_NORM_RANGE[0]) / (
-            GRIP_NORM_RANGE[1] - GRIP_NORM_RANGE[0]
+        span = (clipped - self._GRIP_NORM_RANGE[0]) / (
+            self._GRIP_NORM_RANGE[1] - self._GRIP_NORM_RANGE[0]
         )
         return low + span * (high - low)
 
