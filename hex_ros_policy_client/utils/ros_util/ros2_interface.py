@@ -6,6 +6,7 @@
 # Date  : 2026-11-18
 ################################################################
 
+import os
 import threading
 
 import rclpy
@@ -18,10 +19,25 @@ from .interface_base import InterfaceBase
 from rclpy.logging import LoggingSeverity
 _LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
 
+# Log level requested at start-up. The hot loop logs one line per tick at
+# debug, so the level is what decides whether that cost is paid. The name is
+# read from HEX_LOG_LEVEL and an unknown name aborts the start-up rather than
+# silently falling back.
+
+
 
 class DataInterface(InterfaceBase):
 
     _DEFAULT_QOS_DEPTH = 10
+    
+    _LOG_LEVEL_ENV = "HEX_LOG_LEVEL"
+    _LOG_LEVEL_TABLE = {
+        "debug": LoggingSeverity.DEBUG,
+        "info": LoggingSeverity.INFO,
+        "warn": LoggingSeverity.WARN,
+        "error": LoggingSeverity.ERROR,
+        "fatal": LoggingSeverity.FATAL,
+    }
 
     def __init__(self, name: str = "unknown"):
         super(DataInterface, self).__init__(name=name)
@@ -30,7 +46,12 @@ class DataInterface(InterfaceBase):
         rclpy.init()
         self.__node = rclpy.node.Node(name)
         self.__logger = self.__node.get_logger()
-        self.__logger.set_level(LoggingSeverity.DEBUG)
+        level_name = os.environ.get(self._LOG_LEVEL_ENV, "debug").strip().lower()
+        if level_name not in self._LOG_LEVEL_TABLE:
+            raise ValueError(
+                f"{self._LOG_LEVEL_ENV}={level_name!r} is not one of "
+                f"{sorted(self._LOG_LEVEL_TABLE)}")
+        self.__logger.set_level(self._LOG_LEVEL_TABLE[level_name])
         ### parameters
         self.__node.declare_parameter('rate_ros', 1000.0)
         self.__node.declare_parameter('observation_rate_hz', 30.0)
