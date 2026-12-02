@@ -28,7 +28,7 @@ from ..struct.cmd_struct import (
 )
 from ..struct.device_struct import ArmObservation, ArmState, GripState
 from ..struct.geom_struct import Pose, Quaternion, Vector3
-from ..utils.math_util.interpolation import linear_interpolate, pos_lim
+from ..utils.math_util.interpolation import pos_lim
 from .ros_device_base import RosDeviceBase
 
 DEFAULT_QUEUE_CAPACITY = 30
@@ -498,56 +498,35 @@ class HexArmDevice(RosDeviceBase):
         command_pos: np.ndarray,
         target_time_ns: int | None,
     ) -> list[float] | None:
-        """Blend the command with the previous target at the current instant.
+        """Cap the command against the measured position of this tick.
 
-        The command being dispatched is the end of the segment and the stored
-        target the start, so only one target has to be kept. Before any
-        command has been sent, the newest measured state of the queue is the
-        start, which ramps the arm out of where it actually is.
+        The increment is limited to ``err_limit``, relaxed by ``lim_vel``
+        once the measurement is old enough that a larger step is
+        legitimate, so the command never leads the arm by more than the arm
+        can follow.
 
         Args:
             command_pos (np.ndarray): Target position of this step.
-            target_time_ns (int | None): Time the target belongs to, in
-                nanoseconds.
+            target_time_ns (int | None): Target time in nanoseconds, unused
+                by the cap and kept for the signature of the caller.
 
         Returns:
-            list[float] | None: Position to publish; the command itself when
-            it has no target time, or ``None`` when the blend has no start
-            to ramp from, which drops the command.
+            list[float] | None: Position to publish, or ``None`` when no
+            measured state is known, which drops the command.
         """
-        if target_time_ns is None:
-            return command_pos.ravel().tolist()
-        
-        
-        # linear interpolation
-        last_target = self.__last_target
-        if last_target is None or last_target[0] is None:
-            self._logger.logw(
-                f"[arm.{self._name}/mit_no_anchor] arm command dropped: "
-                "the anchor carries no start time")
+        measured = self.__current_states
+        if measured is None:
             return None
-        last_target_time_ns, last_target_pos = last_target
-        blended = linear_interpolate(
-            start=last_target_pos,
-            target=command_pos,
-            elapsed_ns=self._now_fn() - last_target_time_ns,
-            duration_ns=target_time_ns - last_target_time_ns,
+        measured_stamp_ns, measured_message = measured
+        limited = self.__limit_mit_pos(
+            blended=command_pos,
+            measured_pos=np.asarray(
+                measured_message.manip_state.arm_state.jnt.position,
+                dtype=float).ravel(),
+            travel_ns=self._now_fn() - measured_stamp_ns,
         )
-   
-        # # limit the command position against the measured position
-        # measured = self.__current_states
-        # if measured is None:
-        #     return None
-        # measured_stamp_ns, measured_message = measured
-        # blended = self.__limit_mit_pos(
-        #     blended=command_pos,
-        #     measured_pos=np.asarray(
-        #         measured_message.manip_state.arm_state.jnt.position,
-        #         dtype=float).ravel(),
-        #     travel_ns=self._now_fn() - measured_stamp_ns,
-        # )
 
-        return blended.ravel().tolist()
+        return limited.ravel().tolist()
 
     def __limit_mit_pos(
         self,
