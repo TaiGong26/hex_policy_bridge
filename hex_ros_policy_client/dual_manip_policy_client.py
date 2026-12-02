@@ -136,6 +136,7 @@ class DualManipPolicyClient:
         self.__stale_source_warned = False
         self.__ready_prompted = False
         self.__obs_count = 0
+        self.__inference_count = 0
         self.__state_lock = threading.Lock()
 
         self.__shutdown_done = False
@@ -621,13 +622,14 @@ class DualManipPolicyClient:
                 self.__publish_observation()
 
         if self.__state_machine.state != STATE_RUNNING:
-            # chunks arriving outside a task describe a moment that has
-            # passed by the time the task starts, so they are dropped
             self.__policy_middleware.request_chunk()
 
-        enabled = self.__state_machine.state == STATE_RUNNING
-        self.__policy_middleware.pub_inference_state(
-            frame=build_inference_frame(enabled=enabled))
+        self.__inference_count += 1
+        if self.__inference_count >= self.__obs_decim:
+            self.__inference_count = 0
+            enabled = self.__state_machine.state == STATE_RUNNING
+            self.__policy_middleware.pub_inference_state(
+                frame=build_inference_frame(enabled=enabled))
 
     def __read_keys(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.
