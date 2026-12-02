@@ -132,10 +132,8 @@ class DualManipPolicyClient:
         # state timing, protected by __state_lock
         self.__state_since_ns = 0
         self.__last_state = STATE_INIT
-        self.__last_obs_ns = 0
         self.__return_stable_requested = False
         self.__stale_source_warned = False
-        self.__ctrl_stale_warned = False
         self.__ready_prompted = False
         self.__state_lock = threading.Lock()
 
@@ -228,10 +226,9 @@ class DualManipPolicyClient:
 
             if self.__state_machine.state == STATE_RUNNING:
                 obs_count += 1
-                if obs_count >= self.__obs_decim or self.__last_obs_ns == 0:
+                if obs_count >= self.__obs_decim:
                     obs_count = 0
-                    self.__publish_observation(
-                        now_ns=self.get_now_timestamp())
+                    self.__publish_observation()
 
             if self.__state_machine.state == STATE_EXIT:
                 break
@@ -306,12 +303,6 @@ class DualManipPolicyClient:
         rate = float(self.__params["observation_rate_hz"])
         control_rate = float(self.__params["rate_ros"])
         self.__obs_decim = max(1, int(round(control_rate / rate)))
-        self.__obs_period_ns = max(1, int(round(NS_PER_S / rate)))
-
-        # staleness floor: one late frame must not stop the loop,
-        # a stalled stream must
-        self.__stale_limit_ns = max(
-            self.__freshness_ns, 3 * self.__obs_period_ns)
 
         keys = {}
         for role in _KEY_ROLES:
@@ -389,9 +380,6 @@ class DualManipPolicyClient:
         self.__robot.hold_position()
 
         if self.__key_events.get("start"):
-            with self.__state_lock:
-                self.__last_obs_ns = 0
-
             self.__state_machine.transition_to(STATE_RUNNING)
 
             self.__logger.logi(
@@ -434,25 +422,6 @@ class DualManipPolicyClient:
 
         self.__stale_source_warned = False
 
-        # first tick of this episode: observation published in run(),
-        # no age to compare yet
-        with self.__state_lock:
-            last_obs_ns = self.__last_obs_ns
-
-        if last_obs_ns == 0:
-            return
-
-        # check observation age: stream is slow but devices are alive
-        age_ns = now_ns - last_obs_ns
-        if age_ns >= self.__stale_limit_ns:
-            if not self.__ctrl_stale_warned:
-                self.__ctrl_stale_warned = True
-                self.__logger.logw(
-                    f"command dropped: observation age "
-                    f"{age_ns / NS_PER_MS:.1f}ms > "
-                    f"{self.__stale_limit_ns / NS_PER_MS:.1f}ms")
-            return
-
         # get target and dispatch
         action_process = self.__action_process
         if action_process is None:
@@ -486,9 +455,7 @@ class DualManipPolicyClient:
             self.__action_process.reset()
 
         with self.__state_lock:
-            self.__last_obs_ns = 0
             self.__stale_source_warned = False
-            self.__ctrl_stale_warned = False
 
         self.__policy_middleware.request_chunk()
 
@@ -513,23 +480,10 @@ class DualManipPolicyClient:
         if action_process is None:
             return
 
-        # no observation published yet: anchor deque is empty
-        with self.__state_lock:
-            last_obs_ns = self.__last_obs_ns
-
-        if last_obs_ns == 0:
-            self.__logger.logd(
-                "chunk held back: no observation frame available yet")
-            return
-
         action_process.push_chunk(chunk=chunk)
 
-    def __publish_observation(self, now_ns: int) -> None:
-        """Push the newest observation and publish the assembled frame.
-
-        Args:
-            now_ns (int): Time of this tick, in nanoseconds.
-        """
+    def __publish_observation(self) -> None:
+        """Push the newest observation and publish the assembled frame."""
         observation = self.__observation
         action_process = self.__action_process
         if observation is None or action_process is None:
@@ -548,9 +502,6 @@ class DualManipPolicyClient:
         wire = build_observation_frame(observation=frame)
         if self.__policy_middleware.pub_obs(frame=wire):
             action_process.push_obs(observation=frame)
-
-            with self.__state_lock:
-                self.__last_obs_ns = now_ns
 
     def __stale_source(self, now_ns: int) -> tuple[str, int]:
         """Return the stalest device and the age of its newest sample.
