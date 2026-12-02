@@ -135,6 +135,7 @@ class DualManipPolicyClient:
         self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ready_prompted = False
+        self.__obs_count = 0
         self.__state_lock = threading.Lock()
 
         self.__shutdown_done = False
@@ -218,17 +219,9 @@ class DualManipPolicyClient:
         Returns:
             None: This method blocks until the state machine reaches EXIT.
         """
-        obs_count = 0
-
         while self.__ros_interface.ok():
             self.__step()
             self.__state_machine.step()
-
-            if self.__state_machine.state == STATE_RUNNING:
-                obs_count += 1
-                if obs_count >= self.__obs_decim:
-                    obs_count = 0
-                    self.__publish_observation()
 
             if self.__state_machine.state == STATE_EXIT:
                 break
@@ -604,9 +597,11 @@ class DualManipPolicyClient:
             return self.get_now_timestamp() - self.__state_since_ns
 
     def __step(self) -> None:
-        """Gather the data of this tick.
+        """Gather the data of this tick and publish the observation.
 
-        Called once per loop iteration before the state machine step.
+        Called once per loop iteration before the state machine step, so
+        the observation of a task leaves before the dispatch of the same
+        tick decides what to send.
         """
         self.__read_keys()
 
@@ -618,6 +613,12 @@ class DualManipPolicyClient:
 
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
+
+        if self.__state_machine.state == STATE_RUNNING:
+            self.__obs_count += 1
+            if self.__obs_count >= self.__obs_decim:
+                self.__obs_count = 0
+                self.__publish_observation()
 
         if self.__state_machine.state != STATE_RUNNING:
             # chunks arriving outside a task describe a moment that has
