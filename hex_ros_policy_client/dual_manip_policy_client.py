@@ -410,8 +410,8 @@ class DualManipPolicyClient:
                     f"{stale_age_ns / NS_PER_MS:.1f}ms, limit "
                     f"{source_limit_ns / NS_PER_MS:.1f}ms")
 
-            self.__clear_episode()
-            self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+            # self.__clear_episode()
+            # self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
             return
 
         self.__stale_source_warned = False

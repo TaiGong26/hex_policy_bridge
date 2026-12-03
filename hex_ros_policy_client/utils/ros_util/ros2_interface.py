@@ -46,7 +46,7 @@ class DataInterface(InterfaceBase):
         rclpy.init()
         self.__node = rclpy.node.Node(name)
         self.__logger = self.__node.get_logger()
-        level_name = os.environ.get(self._LOG_LEVEL_ENV, "debug").strip().lower()
+        level_name = os.environ.get(self._LOG_LEVEL_ENV, "info").strip().lower()
         if level_name not in self._LOG_LEVEL_TABLE:
             raise ValueError(
                 f"{self._LOG_LEVEL_ENV}={level_name!r} is not one of "
