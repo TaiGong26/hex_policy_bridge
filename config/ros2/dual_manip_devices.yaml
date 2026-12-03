@@ -37,6 +37,7 @@ arms:
       lim_pos: [0.0, 0.70]
       lim_vel: 1.0
       lim_eff: 1.0
+      stable: 0.5
 
   right:
     ros_cfg:
@@ -59,3 +60,4 @@ arms:
       lim_pos: [0.0, 0.70]
       lim_vel: 1.0
       lim_eff: 1.0
+      stable: 0.5

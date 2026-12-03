@@ -57,6 +57,7 @@ class HexArmDevice(RosDeviceBase):
     _DEFAULT_GRIP_LIM_POS = (0.0, 1.0)
     _DEFAULT_GRIP_LIM_VEL = 1.0
     _DEFAULT_GRIP_LIM_EFF = 1.0
+    _DEFAULT_GRIP_STABLE = 0.5
     _GRIP_NORM_RANGE = (-1.0, 1.0)
 
     REQUIRED_KEYS = ("ros_cfg", "arm_cfg", "grip_cfg")
@@ -133,6 +134,8 @@ class HexArmDevice(RosDeviceBase):
 
         raw_grip_lim = grip_cfg.get("lim_pos", self._DEFAULT_GRIP_LIM_POS)
         lim_pos = (float(raw_grip_lim[0]), float(raw_grip_lim[1]))
+        grip_stable = float(
+            grip_cfg.get("stable", self._DEFAULT_GRIP_STABLE))
         grav_vals = arm_cfg.get("grav", self._DEFAULT_GRAV)
         grav = (float(grav_vals[0]), float(grav_vals[1]), float(grav_vals[2]))
         stable_pos_raw = arm_cfg.get("stable_position")
@@ -170,6 +173,7 @@ class HexArmDevice(RosDeviceBase):
                     grip_cfg.get("lim_vel", self._DEFAULT_GRIP_LIM_VEL)),
                 "lim_eff": float(
                     grip_cfg.get("lim_eff", self._DEFAULT_GRIP_LIM_EFF)),
+                "stable": grip_stable,
             },
         }
         self.__queue: deque[tuple[int, HexRosRoboManipStateStamped]] = (
@@ -345,6 +349,10 @@ class HexArmDevice(RosDeviceBase):
         
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos),
+            grip_command=GripCommand(
+                ctrl_mode=GRIP_CTRL_MODES[0],
+                pos=[self.__params["grip"]["stable"]],
+            ),
             target_time_ns=self.__stable_deadline_ns,
         )
         
