@@ -16,12 +16,6 @@ from sensor_msgs.msg import CompressedImage
 from ..struct.device_struct import CameraObservation, ImageFrame
 from .ros_device_base import RosDeviceBase
 
-_KEY_COLOR = "color_topic"
-
-# Placeholder geometry of a forwarded frame. The image is not decoded here,
-# so its real size is unknown; the field is scheduled for removal.
-
-
 class CameraDevice(RosDeviceBase):
     """One colour camera that forwards compressed frames untouched.
 
@@ -39,10 +33,13 @@ class CameraDevice(RosDeviceBase):
     _PLACEHOLDER_SIDE = 128
 
     PUBLISHER_SPECS: dict[str, tuple] = {}
+    
+    _TOPIC_COLOR = "color_topic"
+    _TOPIC_DEPTH = "depth_topic"
 
     SUBSCRIBER_SPECS = {
-        _KEY_COLOR: (CompressedImage, "on_color_states"),
-        # _KEY_DEPTH: (CompressedImage, "on_depth_states"),
+        _TOPIC_COLOR: (CompressedImage, "on_color_states"),
+        # _TOPIC_DEPTH: (CompressedImage, "on_depth_states"),
     }
 
     @staticmethod
@@ -87,13 +84,14 @@ class CameraDevice(RosDeviceBase):
         """
         ros_cfg = params.get("ros_cfg", {})
         subscribers = ros_cfg.get("subscribers", {})
-        depth_topic = subscribers.get("depth_topic")
+        depth_topic = subscribers.get(self._TOPIC_DEPTH)
         if depth_topic:
             raise ValueError(
                 f"camera {name!r}: depth image not supported yet")
-        if "depth_topic" in subscribers:
-            subscribers.pop("depth_topic")
+        if self._TOPIC_DEPTH in subscribers:
+            subscribers.pop(self._TOPIC_DEPTH)
         self.__queues: dict[str, deque[tuple[int, str, bytes]]] = {}
+        self.__cached: tuple[int, CameraObservation] | None = None
 
         super().__init__(
             name=name,
@@ -105,7 +103,7 @@ class CameraDevice(RosDeviceBase):
         )
 
         self.__queues["color"] = deque(maxlen=30)
-        # if _KEY_DEPTH in self.subscribers:
+        # if self._TOPIC_DEPTH in self.subscribers:
         #     self.__queues["depth"] = deque(maxlen=30)
 
     def on_color_states(self, states: CompressedImage) -> None:
@@ -127,13 +125,17 @@ class CameraDevice(RosDeviceBase):
         Raises:
             NotImplementedError: Always; depth is not supported yet.
         """
-        # if _KEY_DEPTH not in self.subscribers:
+        # if self._TOPIC_DEPTH not in self.subscribers:
         #     return
         # self.__enqueue(stream="depth", message=states)
         raise NotImplementedError("depth image not supported yet")
 
     def get_obs(self, drain: bool = True) -> CameraObservation | None:
-        """Return the newest queued frame with its own byte buffer.
+        """Return the newest queued frame, built once per stamp.
+
+        The buffer of the returned frame is shared between the reads of one
+        stamp rather than being a private copy, so a reader must treat
+        ``rgb.data`` as read only.
 
         Args:
             drain (bool): When True, clears the queue after the read;
@@ -150,7 +152,11 @@ class CameraDevice(RosDeviceBase):
         if drain:
             color_queue.clear()
 
-        return CameraObservation(
+        cached = self.__cached
+        if cached is not None and cached[0] == stamp_ns:
+            return cached[1]
+
+        observation = CameraObservation(
             rgb=ImageFrame(
                 ts_ns=stamp_ns,
                 encoding=fmt,
@@ -160,10 +166,13 @@ class CameraDevice(RosDeviceBase):
             ),
             depth=None,
         )
+        self.__cached = (stamp_ns, observation)
+        return observation
 
     def stop(self) -> None:
         """Drop the queued frames so no payload is held after shutdown."""
         self.__queues.get("color", deque()).clear()
+        self.__cached = None
 
     def __enqueue(self, stream: str, message: CompressedImage) -> None:
         """Insert one compressed image into the queue ordered by stamp.

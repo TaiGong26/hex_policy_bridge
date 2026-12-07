@@ -406,7 +406,7 @@ class DualManipPolicyClient:
             if not self.__stale_source_warned:
                 self.__stale_source_warned = True
                 self.__logger.logw(
-                    f"back to stable: {stale_name} has no sample for "
+                    f"Timestamp expired : {stale_name} has no sample for "
                     f"{stale_age_ns / NS_PER_MS:.1f}ms, limit "
                     f"{source_limit_ns / NS_PER_MS:.1f}ms")
 
