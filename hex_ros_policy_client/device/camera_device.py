@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import array
 import bisect
 from collections import deque
 from typing import Any, Callable
@@ -22,9 +23,9 @@ class CameraDevice(RosDeviceBase):
     The endpoints come from the device table: ``color_topic`` is required.
     Depth is not supported and its topic is rejected at init.
 
-    The camera does no image work: a frame is copied out of the message and
-    handed on as it arrived, so the payload matches what the device
-    published and no decode or encode runs on the call path.
+    The camera does no image work: the payload of the message is handed on
+    untouched, so it matches what the device published and no decode or
+    encode runs on the call path.
 
     Attributes:
         SUBSCRIBER_SPECS (dict): Entry key to message type and handler name.
@@ -90,7 +91,7 @@ class CameraDevice(RosDeviceBase):
                 f"camera {name!r}: depth image not supported yet")
         if self._TOPIC_DEPTH in subscribers:
             subscribers.pop(self._TOPIC_DEPTH)
-        self.__queues: dict[str, deque[tuple[int, str, bytes]]] = {}
+        self.__queues: dict[str, deque[tuple[int, str, array.array]]] = {}
         self.__cached: tuple[int, CameraObservation] | None = None
 
         super().__init__(
@@ -177,8 +178,11 @@ class CameraDevice(RosDeviceBase):
     def __enqueue(self, stream: str, message: CompressedImage) -> None:
         """Insert one compressed image into the queue ordered by stamp.
 
-        The payload is copied out of the message, because ROS may reclaim
-        the source buffer before the frame is read.
+        The payload is kept as the buffer of the message instead of being
+        copied: rclpy deserialises every message into a buffer of its own,
+        so the buffer stays valid as long as it is referenced. Enabling
+        zero copy transport with intra process communication would let the
+        sender reclaim it, and a copy would be needed again.
 
         Args:
             stream (str): Stream identifier, ``color`` or ``depth``.
@@ -186,7 +190,7 @@ class CameraDevice(RosDeviceBase):
         """
         queue = self.__queues[stream]
         ts_ns = self.__stamp_ns(stamp=message.header.stamp)
-        item = (ts_ns, message.format, bytes(message.data))
+        item = (ts_ns, message.format, message.data)
         if not queue or ts_ns >= queue[-1][0]:
             queue.append(item)
             return

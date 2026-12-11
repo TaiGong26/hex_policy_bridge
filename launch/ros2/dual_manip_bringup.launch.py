@@ -39,12 +39,14 @@ def generate_launch_description():
 
     robot_type_arg = DeclareLaunchArgument(
         name="robot_type",
-        default_value="firefly",
+        # default_value="firefly",
+        default_value="archer",
         choices=["archer", "firefly"],
         description="Robot arm type: archer or firefly")
     left_host_arg = DeclareLaunchArgument(
         name="left_robot_host",
-        default_value="172.25.0.53",
+        # default_value="172.25.0.53",
+        default_value="172.25.0.48",
         description="Left robot controller IP address")
     left_port_arg = DeclareLaunchArgument(
         name="left_robot_port",
@@ -57,7 +59,8 @@ def generate_launch_description():
         description="Left robot grip type")
     right_host_arg = DeclareLaunchArgument(
         name="right_robot_host",
-        default_value="172.25.0.53",
+        # default_value="172.25.0.53",
+        default_value="172.25.0.48",
         description="Right robot controller IP address")
     right_port_arg = DeclareLaunchArgument(
         name="right_robot_port",

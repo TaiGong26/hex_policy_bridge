@@ -3,7 +3,6 @@
 # Author: Dong Zhaorui 847235539@qq.com
 # Date  : 2026-11-24
 ################################################################
-"""Hex arm device communicating via ROS manipulation topics."""
 
 from __future__ import annotations
 
@@ -180,7 +179,6 @@ class HexArmDevice(RosDeviceBase):
             deque(maxlen=DEFAULT_QUEUE_CAPACITY)
         )
         self.__cached: tuple[int, ArmObservation] | None = None
-        self.__last_target: tuple[int, np.ndarray] | None = None
         self.__current_states: HexRosRoboManipStateStamped | None = None
         self.__stable_deadline_ns: int | None = None
         self.__ctrl_msg: HexRosRoboManipCtrlStamped | None = None
@@ -241,13 +239,12 @@ class HexArmDevice(RosDeviceBase):
     def stop(self) -> None:
         """Release resources owned by this device.
 
-        Drops the state queue, the cached observation, the last MIT target
-        and the current state reference, so no ROS message buffer or numpy
-        array is held after shutdown.
+        Drops the state queue, the cached observation and the current state
+        reference, so no ROS message buffer or numpy array is held after
+        shutdown.
         """
         self.__queue.clear()
         self.__cached = None
-        self.__last_target = None
         self.__current_states = None
         self.__stable_deadline_ns = None
         self.__ctrl_msg = None
@@ -275,30 +272,13 @@ class HexArmDevice(RosDeviceBase):
             raise ValueError(
                 f"arm {self._name!r}: arm_command cannot be None")
 
-        # update last
-        target = np.asarray(arm_command.pos, dtype=float).ravel()
-        
-        if self.__last_target is None:
-            if not self.__current_states:
-                self._logger.logw(
-                    f"[arm.{self._name}/send_ctrl] arm command dropped: "
-                    "no state to ramp from")
-                return None
-            stamp_ns, message = self.__current_states
-            self.__last_target = (
-                stamp_ns,
-                np.asarray(
-                    message.manip_state.arm_state.jnt.position,
-                    dtype=float
-                ).ravel()
-            )
-            
-        if (float(np.linalg.norm(np.abs(target - self.__last_target[1]))) < 0.05):
-            self.__last_target = (self._now_fn(), target.copy())
-            
-        # every command is written into one message held by this device, so
-        # a tick does not allocate a message tree; the publisher copies the
-        # content out inside publish, so writing it again is safe
+        if not self.__current_states:
+            self._logger.logw(
+                f"[arm.{self._name}/send_ctrl] arm command dropped: "
+                "no state to ramp from")
+            return None
+
+        ### Perf: reuse the message instead of rebuilding it each tick
         msg = self.__ctrl_msg
         if msg is None:
             msg = HexRosRoboManipCtrlStamped()
@@ -352,7 +332,6 @@ class HexArmDevice(RosDeviceBase):
         if self.__stable_deadline_ns == None:
             now_ns = self._now_fn()
             self.__stable_deadline_ns = now_ns + duration_ns
-            self.__last_target = (now_ns, measured.copy())
         
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos),

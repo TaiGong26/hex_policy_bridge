@@ -134,6 +134,14 @@ def pos_lim(target: np.ndarray,
         when every element moves less than ``threshold``, otherwise the
         largest element moves exactly ``threshold``.
     """
+    # err = target - curr
+    # err_ratio = err / threshold
+    # max_ratio = np.max(np.fabs(err_ratio))
+    # if max_ratio > 1.0:
+    #     return curr + err / max_ratio
+    # else:
+    #     return target
+    
     return np.asarray(
         interp_joint(
             cur_q=curr,

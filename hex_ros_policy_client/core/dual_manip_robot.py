@@ -14,8 +14,7 @@ from ..device.arm_device import HexArmDevice
 from ..device.camera_device import CameraDevice
 from ..struct.cmd_struct import ControlIntent
 
-SECTION_CAMERAS = "cameras"
-SECTION_ARMS = "arms"
+
 
 
 class DualManipRobot:
@@ -25,10 +24,14 @@ class DualManipRobot:
         device_names (dict): Section name to the device names in table
             order, ``None`` before start and after stop.
     """
+    
+    _SECTION_CAMERAS = "cameras"
+    _SECTION_ARMS = "arms"
+    
 
     _DEVICE_BUILDERS = {
-        SECTION_CAMERAS: CameraDevice,
-        SECTION_ARMS: HexArmDevice,
+        _SECTION_CAMERAS: CameraDevice,
+        _SECTION_ARMS: HexArmDevice,
     }
     _COMMAND_ARM = "arm"
     _COMMAND_GRIP = "grip"
@@ -96,6 +99,24 @@ class DualManipRobot:
         self.__devices = None
         self.device_names = {}
 
+    def get_camera_name(self) -> tuple[str, ...]:
+        """Return the camera names the device table declares.
+
+        Returns:
+            tuple[str, ...]: Camera names in table order, empty before start
+            and after stop.
+        """
+        return self.device_names.get(self._SECTION_CAMERAS, ())
+
+    def get_arm_name(self) -> tuple[str, ...]:
+        """Return the arm names the device table declares.
+
+        Returns:
+            tuple[str, ...]: Arm names in table order, empty before start and
+            after stop.
+        """
+        return self.device_names.get(self._SECTION_ARMS, ())
+
     def read_obs(self) -> dict:
         """Merge the newest sample of every device.
 
@@ -114,10 +135,10 @@ class DualManipRobot:
         return {
             "camera": {name: device.get_obs(drain=False)
                        for name, device
-                       in self.__devices[SECTION_CAMERAS].items()},
+                       in self.__devices[self._SECTION_CAMERAS].items()},
             "arm": {name: device.get_obs(drain=False)
                     for name, device
-                    in self.__devices[SECTION_ARMS].items()},
+                    in self.__devices[self._SECTION_ARMS].items()},
         }
 
     def send_ctrl(self, target: ControlIntent) -> None:
@@ -140,7 +161,7 @@ class DualManipRobot:
             for name, command in commands.items():
                 routed.setdefault(name, {})[key] = command
         for name, commands in routed.items():
-            device = self.__devices[SECTION_ARMS].get(name)
+            device = self.__devices[self._SECTION_ARMS].get(name)
             if device is None:
                 self.__logger.logw(
                     "[ctrl.route/unknown_device] command dropped: "
@@ -184,7 +205,7 @@ class DualManipRobot:
                 "[stable.route/not_started] stable skipped: robot is stopped")
             return False
         arrived = True
-        for device in self.__devices[SECTION_ARMS].values():
+        for device in self.__devices[self._SECTION_ARMS].values():
             if not isinstance(device, HexArmDevice):
                 self.__logger.logw(
                     "[stable.route/unknown_device] stable skipped: "
@@ -201,7 +222,7 @@ class DualManipRobot:
             self.__logger.logw(
                 "[hold.route/not_started] hold skipped: robot is stopped")
             return
-        for device in self.__devices[SECTION_ARMS].values():
+        for device in self.__devices[self._SECTION_ARMS].values():
             if not isinstance(device, HexArmDevice):
                 self.__logger.logw(
                     "[hold.route/unknown_device] hold skipped: "

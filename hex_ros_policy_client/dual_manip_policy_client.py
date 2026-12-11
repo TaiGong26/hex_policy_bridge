@@ -9,11 +9,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from .core.dual_manip_robot import (
-    SECTION_ARMS,
-    SECTION_CAMERAS,
-    DualManipRobot,
-)
+from .core.dual_manip_robot import DualManipRobot
 from .core.state_machine import StateMachine
 from .process.action.action_window_query import (
     ActionWindowQuery,
@@ -55,10 +51,6 @@ class DualManipPolicyClient:
     collaborator built on start: the robot, the observation assembler, the
     action process and the transport. Nothing below the node knows about
     states.
-
-    Attributes:
-        SECTION_ARMS (str): Device table section holding the arms.
-        SECTION_CAMERAS (str): Device table section holding the cameras.
     """
 
     _MIDDLEWARE_QUEUE_MAX = 100
@@ -131,6 +123,7 @@ class DualManipPolicyClient:
 
         # state timing, protected by __state_lock
         self.__state_since_ns = 0
+        self.__current_timestamp = 0
         self.__last_state = STATE_INIT
         self.__return_stable_requested = False
         self.__stale_source_warned = False
@@ -160,8 +153,8 @@ class DualManipPolicyClient:
         try:
             self.__robot.start()
 
-            arm_names = self.__robot.device_names[SECTION_ARMS]
-            camera_names = self.__robot.device_names[SECTION_CAMERAS]
+            arm_names = self.__robot.get_arm_name()
+            camera_names = self.__robot.get_camera_name()
 
             if not camera_names:
                 raise ValueError(
@@ -175,7 +168,7 @@ class DualManipPolicyClient:
 
             self.__observation = PrimaryObservationAssembly(
                 params=PrimaryAssemblyParam(
-                    now_fn=self.get_now_timestamp,
+                    now_fn=lambda: self.__current_timestamp,
                     logger=self.__logger,
                     primary_camera=camera_names[0],
                     camera_skew_ns=camera_skew_ns,
@@ -184,7 +177,7 @@ class DualManipPolicyClient:
             self.__action_process = ActionWindowQuery(
                 params=WindowQueryParam(
                     arm_names=arm_names,
-                    now_fn=self.get_now_timestamp,
+                    now_fn=lambda: self.__current_timestamp,
                     anchor_tolerance_ns=anchor_tolerance_ns,
                     logger=self.__logger,
                 ))
@@ -398,7 +391,7 @@ class DualManipPolicyClient:
             return
 
         # check device staleness: a source stopped delivering
-        now_ns = self.get_now_timestamp()
+        now_ns = self.__current_timestamp
         source_limit_ns = self.__freshness_ns * _DEVICE_STALE_FACTOR
         stale_name, stale_age_ns = self.__stale_source(now_ns=now_ns)
 
@@ -555,8 +548,8 @@ class DualManipPolicyClient:
             bool: ``True`` when no declared source is still missing.
         """
         declared = set()
-        for section in (SECTION_ARMS, SECTION_CAMERAS):
-            declared.update(self.__robot.device_names[section])
+        declared.update(self.__robot.get_arm_name())
+        declared.update(self.__robot.get_camera_name())
 
         present = set()
 
@@ -584,7 +577,7 @@ class DualManipPolicyClient:
                 return
 
             self.__last_state = state
-            self.__state_since_ns = self.get_now_timestamp()
+            self.__state_since_ns = self.__current_timestamp
 
         self.__logger.logi(f"entering state {state}")
 
@@ -595,15 +588,21 @@ class DualManipPolicyClient:
             int: Elapsed time in nanoseconds.
         """
         with self.__state_lock:
-            return self.get_now_timestamp() - self.__state_since_ns
+            return self.__current_timestamp - self.__state_since_ns
 
     def __step(self) -> None:
         """Gather the data of this tick and publish the observation.
 
         Called once per loop iteration before the state machine step, so
         the observation of a task leaves before the dispatch of the same
-        tick decides what to send.
+        tick decides what to send. The clock is read once here and kept in
+        ``__current_timestamp``, because reading it per use costs more than
+        the rest of the tick.
         """
+        now_ns = self.get_now_timestamp()
+        with self.__state_lock:
+            self.__current_timestamp = now_ns
+
         self.__read_keys()
 
         if self.__key_events.get("exit"):
