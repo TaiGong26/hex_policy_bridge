@@ -96,11 +96,11 @@ _LAYOUT.update({
     "action": _FileSpec(
         static=("wall_ms", "target_ms", "header_secs", "header_nsecs",
                 "delta_time_ms", "action_mode", "index"),
-        prefixes=("raw",),
+        prefixes=("action_raw", "action_grip"),
     ),
     "weighted": _FileSpec(
         static=("wall_ms", "slot_ms"),
-        prefixes=("v",),
+        prefixes=("action_raw", "action_grip"),
     ),
 })
 
@@ -354,7 +354,8 @@ class _CsvWorker:
                 for step in range(groups)
             ],
             "cells": [
-                repr(floats[float_base + step]) for step in range(count)
+                repr(float(floats[float_base + step]))
+                for step in range(count)
             ],
             "wall_ms": int(ints[base + _INT_AT["wall_ms"]]),
             "stamp_ns": int(ints[base + _INT_AT["stamp_ns"]]),

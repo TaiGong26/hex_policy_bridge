@@ -489,6 +489,7 @@ class DualManipPolicyClient:
         if action_process is None:
             return
 
+        self.__write_action(chunk=chunk)
         action_process.push_chunk(chunk=chunk)
 
     def __publish_observation(self) -> None:
