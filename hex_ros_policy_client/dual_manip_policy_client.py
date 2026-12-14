@@ -26,6 +26,8 @@ from .protocol.proto_helper import (
     decode_action_chunk,
 )
 from .utils import DataInterface
+from .utils.common_util.csv_recorder import CsvRecorder
+from .utils.probe import auto_enable, probe
 
 NS_PER_MS = 1_000_000
 NS_PER_S = 1_000_000_000
@@ -108,6 +110,7 @@ class DualManipPolicyClient:
 
         self.__observation: PrimaryObservationAssembly | None = None
         self.__action_process: ActionWindowQuery | None = None
+        self.__recorder: CsvRecorder | None = None
 
         # current device samples, protected by __obs_lock
         self.__current_obs: dict = {"camera": {}, "arm": {}}
@@ -181,6 +184,7 @@ class DualManipPolicyClient:
                     anchor_tolerance_ns=anchor_tolerance_ns,
                     logger=self.__logger,
                 ))
+            self.__recorder = self.__build_recorder()
 
             for name in self._STATE_NAMES:
                 callback = getattr(self, f"_DualManipPolicyClient__{name.lower()}_behavior")
@@ -247,6 +251,7 @@ class DualManipPolicyClient:
             return
         self.__shutdown_done = True
 
+        self.__end_recording()
         try:
             self.__robot.stop()
         except Exception as error:  # noqa: BLE001
@@ -287,9 +292,19 @@ class DualManipPolicyClient:
         self.__freshness_ns = int(
             self.__params["data_freshness_ms"] * NS_PER_MS)
 
-        rate = float(self.__params["observation_rate_hz"])
+        rate = float(self.__params["rate_obs_pub"])
         control_rate = float(self.__params["rate_ros"])
         self.__obs_decim = max(1, int(round(control_rate / rate)))
+        slow_rate = float(self.__params["rate_slow_task"])
+        self.__slow_decim = max(1, int(round(control_rate / slow_rate)))
+        write_rate = float(self.__params["rate_csv_write"])
+        self.__csv_decim = (
+            0 if write_rate <= 0
+            else max(1, int(round(control_rate / write_rate))))
+        self.__slow_count = 0
+        self.__csv_count = 0
+        self.__slow_due = True
+        self.__csv_due = True
 
         keys = {}
         for role in _KEY_ROLES:
@@ -367,6 +382,7 @@ class DualManipPolicyClient:
         self.__robot.hold_position()
 
         if self.__key_events.get("start"):
+            self.__begin_recording()
             self.__state_machine.transition_to(STATE_RUNNING)
 
             self.__logger.logi(
@@ -418,6 +434,11 @@ class DualManipPolicyClient:
         if target is None:
             return
 
+        recorder = self.__recorder
+        if recorder is not None and self.__csv_due:
+            recorder.write_weighted(
+                stamp_ns=self.__current_timestamp, target=target)
+
         self.__robot.send_ctrl(target=target)
 
         # check episode timeout: 0 means disabled
@@ -438,6 +459,7 @@ class DualManipPolicyClient:
 
     def __clear_episode(self) -> None:
         """Drop what an episode accumulated so the next one starts clean."""
+        self.__end_recording()
         if self.__action_process is not None:
             self.__action_process.reset()
 
@@ -489,6 +511,13 @@ class DualManipPolicyClient:
         wire = build_observation_frame(observation=frame)
         if self.__policy_middleware.pub_obs(frame=wire):
             action_process.push_obs(observation=frame)
+            recorder = self.__recorder
+            if recorder is not None:
+                recorder.write_obs(
+                    frame=frame,
+                    inference_enabled=(
+                        self.__state_machine.state == STATE_RUNNING),
+                )
 
     def __stale_source(self, now_ns: int) -> tuple[str, int]:
         """Return the stalest device and the age of its newest sample.
@@ -563,6 +592,43 @@ class DualManipPolicyClient:
 
         return declared <= present
 
+    def __build_recorder(self) -> CsvRecorder | None:
+        """Build the CSV recorder when recording is enabled.
+
+        Returns:
+            CsvRecorder | None: Recorder, or None when disabled.
+        """
+        enabled = bool(self.__params.get("recorder_enable"))
+        directory = str(self.__params.get("recorder_dir") or "").strip()
+        if not enabled or not directory:
+            return None
+        recorder = CsvRecorder(
+            directory=directory,
+            logger=self.__logger,
+        )
+        self.__logger.logi(f"csv recorder root: {recorder.directory}")
+        return recorder
+
+    def __begin_recording(self) -> None:
+        """Open a numbered task folder when entering RUNNING."""
+        recorder = self.__recorder
+        if recorder is None:
+            return
+        recorder.begin_segment()
+        self.__logger.logi(
+            f"csv recorder started: {recorder.segment_directory}")
+
+    def __end_recording(self) -> None:
+        """Close the current task folder when leaving RUNNING."""
+        recorder = self.__recorder
+        if recorder is None:
+            return
+        counts = recorder.end_segment()
+        if not counts:
+            return
+        self.__logger.logi(
+            f"csv recorder stopped: {recorder.segment_directory} {counts}")
+
     def __note_state_entry(self) -> None:
         """Record the instant the current state was entered.
 
@@ -603,7 +669,13 @@ class DualManipPolicyClient:
         with self.__state_lock:
             self.__current_timestamp = now_ns
 
-        self.__read_keys()
+        self.__slow_count += 1
+        if self.__slow_count >= self.__slow_decim:
+            self.__slow_count = 0
+            self.__slow_due = True
+            self.__read_keys()
+        else:
+            self.__slow_due = False
 
         if self.__key_events.get("exit"):
             self.__logger.logi(
@@ -614,13 +686,22 @@ class DualManipPolicyClient:
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
 
+        self.__csv_count += 1
+        if self.__csv_decim == 0 or self.__csv_count >= self.__csv_decim:
+            self.__csv_count = 0
+            self.__csv_due = True
+            self.__write_arm_state(obs=self.__current_obs)
+        else:
+            self.__csv_due = False
+
         if self.__state_machine.state == STATE_RUNNING:
             self.__obs_count += 1
             if self.__obs_count >= self.__obs_decim:
                 self.__obs_count = 0
                 self.__publish_observation()
 
-        if self.__state_machine.state != STATE_RUNNING:
+        if (self.__state_machine.state != STATE_RUNNING
+                and self.__slow_due):
             self.__policy_middleware.request_chunk()
 
         self.__inference_count += 1
@@ -629,6 +710,29 @@ class DualManipPolicyClient:
             enabled = self.__state_machine.state == STATE_RUNNING
             self.__policy_middleware.pub_inference_state(
                 frame=build_inference_frame(enabled=enabled))
+
+    def __write_action(self, chunk: dict) -> None:
+        """Record one decoded chunk when recording is on.
+
+        Args:
+            chunk (dict): Decoded action chunk of the middleware.
+        """
+        recorder = self.__recorder
+        if recorder is not None:
+            recorder.write_action(chunk=chunk)
+
+    def __write_arm_state(self, obs: dict) -> None:
+        """Record the arm samples of this tick when recording is on.
+
+        Args:
+            obs (dict): Output of ``Robot.read_obs()`` of this tick.
+        """
+        recorder = self.__recorder
+        if recorder is None:
+            return
+        for name, sample in (obs.get("arm") or {}).items():
+            if sample is not None:
+                recorder.write_arm_state(name=name, observation=sample)
 
     def __read_keys(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.

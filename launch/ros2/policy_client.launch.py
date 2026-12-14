@@ -35,11 +35,6 @@ def generate_launch_description():
         default_value=device_path,
         description="Path of the device table declared as YAML")
 
-    recorder_arg = DeclareLaunchArgument(
-        name="recorder_dir",
-        default_value="",
-        description="Directory of the recorder files, empty disables it")
-
     policy_client = Node(
         package=package_name,
         executable="dual_manip_policy_client",
@@ -49,10 +44,8 @@ def generate_launch_description():
             param_path,
             {
                 "device_path": LaunchConfiguration("device_path"),
-                "recorder_dir": ParameterValue(
-                    LaunchConfiguration("recorder_dir"), value_type=str),
             },
         ],
     )
 
-    return LaunchDescription([device_arg, recorder_arg, policy_client])
+    return LaunchDescription([device_arg, policy_client])

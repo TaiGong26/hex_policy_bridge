@@ -3,13 +3,6 @@ from __future__ import annotations
 from .ros_util.interface_base import InterfaceBase
 from .ros_util.ros2_interface import DataInterface
 from .common_util.csv_recorder import (
-    KIND_CHUNK,
-    KIND_STATE,
-    KIND_TARGET,
-    RECORDER_KINDS,
-    STAGE_LIMITED,
-    STAGE_RAW,
-    STAGES,
     CsvRecorder,
 )
 from .math_util.interpolation import (
@@ -34,13 +27,6 @@ __all__ = [
     "DEFAULT_DECAY",
     "DEFAULT_WEIGHT",
     "INTERPOLATORS",
-    "KIND_CHUNK",
-    "KIND_STATE",
-    "KIND_TARGET",
-    "RECORDER_KINDS",
-    "STAGES",
-    "STAGE_LIMITED",
-    "STAGE_RAW",
     "get_interpolator_fn",
     "pos_lim",
     "linear_interpolate",

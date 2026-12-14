@@ -174,10 +174,11 @@ class ActionWindowQuery(ActionProcessBase):
             return None
         samples = self.__gather_samples(points=points)
         blended = self.__blend_samples(samples=samples)
-        return self.__build_commands(
+        target = self.__build_commands(
             blended=blended,
             stamp_ns=target_time_ns,
         )
+        return target
 
     def __gather_samples(
             self,

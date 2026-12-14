@@ -54,7 +54,9 @@ class DataInterface(InterfaceBase):
         self.__logger.set_level(self._LOG_LEVEL_TABLE[level_name])
         ### parameters
         self.__node.declare_parameter('rate_ros', 1000.0)
-        self.__node.declare_parameter('observation_rate_hz', 30.0)
+        self.__node.declare_parameter('rate_obs_pub', 30.0)
+        self.__node.declare_parameter('rate_slow_task', 100.0)
+        self.__node.declare_parameter('rate_csv_write', 0.0)
         self.__node.declare_parameter('stable_duration_s', 2.0)
         self.__node.declare_parameter('arrive_threshold', 0.05)
         self.__node.declare_parameter('init_timeout_s', 5.0)
@@ -70,14 +72,19 @@ class DataInterface(InterfaceBase):
         self.__node.declare_parameter('key_return_stable', 'r')
         self.__node.declare_parameter('key_start', 'b')
         self.__node.declare_parameter('key_exit', 'q')
+        self.__node.declare_parameter('recorder_enable', False)
         self.__node.declare_parameter('recorder_dir', "")
         self.__node.declare_parameter('device_path', "")
 
         self._client_param = {
             "rate_ros":
             self.__node.get_parameter('rate_ros').value,
-            "observation_rate_hz":
-            self.__node.get_parameter('observation_rate_hz').value,
+            "rate_obs_pub":
+            self.__node.get_parameter('rate_obs_pub').value,
+            "rate_slow_task":
+            self.__node.get_parameter('rate_slow_task').value,
+            "rate_csv_write":
+            self.__node.get_parameter('rate_csv_write').value,
             "stable_duration_s":
             self.__node.get_parameter('stable_duration_s').value,
             "arrive_threshold":
@@ -102,6 +109,8 @@ class DataInterface(InterfaceBase):
             self.__node.get_parameter('key_return_stable').value,
             "key_start": self.__node.get_parameter('key_start').value,
             "key_exit": self.__node.get_parameter('key_exit').value,
+            "recorder_enable":
+            self.__node.get_parameter('recorder_enable').value,
             "recorder_dir":
             self.__node.get_parameter('recorder_dir').value,
             "device_path":

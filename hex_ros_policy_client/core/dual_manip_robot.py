@@ -132,14 +132,15 @@ class DualManipRobot:
         """
         if self.__devices is None:
             return {"camera": {}, "arm": {}}
-        return {
-            "camera": {name: device.get_obs(drain=False)
-                       for name, device
-                       in self.__devices[self._SECTION_CAMERAS].items()},
-            "arm": {name: device.get_obs(drain=False)
-                    for name, device
-                    in self.__devices[self._SECTION_ARMS].items()},
-        }
+        cameras = {
+            name: device.get_obs(drain=False)
+            for name, device
+            in self.__devices[self._SECTION_CAMERAS].items()}
+        arms = {
+            name: device.get_obs(drain=False)
+            for name, device
+            in self.__devices[self._SECTION_ARMS].items()}
+        return {"camera": cameras, "arm": arms}
 
     def send_ctrl(self, target: ControlIntent) -> None:
         """Transpose a target into per device commands and dispatch them.

@@ -39,14 +39,14 @@ def generate_launch_description():
 
     robot_type_arg = DeclareLaunchArgument(
         name="robot_type",
-        # default_value="firefly",
-        default_value="archer",
+        default_value="firefly",
+        # default_value="archer",
         choices=["archer", "firefly"],
         description="Robot arm type: archer or firefly")
     left_host_arg = DeclareLaunchArgument(
         name="left_robot_host",
-        # default_value="172.25.0.53",
-        default_value="172.25.0.48",
+        default_value="172.25.0.53",
+        # default_value="172.25.0.48",
         description="Left robot controller IP address")
     left_port_arg = DeclareLaunchArgument(
         name="left_robot_port",
@@ -59,8 +59,8 @@ def generate_launch_description():
         description="Left robot grip type")
     right_host_arg = DeclareLaunchArgument(
         name="right_robot_host",
-        # default_value="172.25.0.53",
-        default_value="172.25.0.48",
+        default_value="172.25.0.53",
+        # default_value="172.25.0.48",
         description="Right robot controller IP address")
     right_port_arg = DeclareLaunchArgument(
         name="right_robot_port",
@@ -76,11 +76,6 @@ def generate_launch_description():
         default_value=PathJoinSubstitution(
             [client_pkg_path, "config/ros2/dual_manip_devices.yaml"]),
         description="Device table path, defaults to the packaged table")
-    recorder_arg = DeclareLaunchArgument(
-        name="recorder_dir",
-        default_value="",
-        description="Directory of the recorder files, empty disables it")
-
     robot_launch_file = PythonExpression(
         ['"', LaunchConfiguration("robot_type"), '.launch.py"'])
 
@@ -117,7 +112,6 @@ def generate_launch_description():
                 [client_pkg_path, "policy_client.launch.py"])),
         launch_arguments={
             "device_path": LaunchConfiguration("device_path"),
-            "recorder_dir": LaunchConfiguration("recorder_dir"),
         }.items(),
     )
 
@@ -130,7 +124,6 @@ def generate_launch_description():
         right_port_arg,
         right_grip_arg,
         device_arg,
-        recorder_arg,
         GroupAction([
             PushRosNamespace("left"),
             arm_driver(

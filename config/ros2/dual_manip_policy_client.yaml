@@ -7,7 +7,14 @@ dual_manip_policy_client:
     rate_ros: 1000.0
 
     # Observation publish rate [Hz] — decimated by a counter, not by time.
-    observation_rate_hz: 30.0
+    # Observation publish rate, Hz, decimated from rate_ros.
+    rate_obs_pub: 30.0
+
+    # Rate of the slow tasks, Hz: keyboard read and chunk request.
+    rate_slow_task: 100.0
+
+    # CSV write rate, Hz; 0 writes on every control tick.
+    rate_csv_write: 100.0
 
     # Duration of the interpolation towards the stable pose [s].
     stable_duration_s: 2.0
@@ -41,8 +48,12 @@ dual_manip_policy_client:
     key_start: b
     key_exit: q
 
-    # Directory of the recorder files; empty disables the recording.
-    recorder_dir: ""
+    # Record CSV when true; false disables recording even if recorder_dir is set.
+    recorder_enable: false
+
+    # Root directory of recorder files. Each node start creates a timestamp
+    # folder under it; each RUNNING task creates a numbered subfolder.
+    recorder_dir: "/home/hexfellow/work/log/policy_client"
 
     # Path of the device table; the launch file overrides it by default.
     device_path: ""
