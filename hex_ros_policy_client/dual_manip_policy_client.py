@@ -466,31 +466,37 @@ class DualManipPolicyClient:
         with self.__state_lock:
             self.__stale_source_warned = False
 
-        self.__policy_middleware.request_chunk()
+        self.__policy_middleware.clear_chunk()
 
     def __drain_chunks(self) -> None:
-        """Take queued chunks and hand the valid ones to the action process.
+        """Take every queued chunk and hand the valid ones to the action
+        process.
 
-        Chunks arriving before the first observation is published are held
-        back, because the action process needs an anchor and none exists yet.
+        The whole queue is handed over on every tick, not just the newest
+        frame: the chunks of one link overlap in time, so the action window
+        blends across them and dropping the older ones would lose that
+        overlap. Chunks arriving before the first observation is published
+        are held back, because the action process needs an anchor and none
+        exists yet.
         """
-        frame = self.__policy_middleware.request_chunk()
-        if frame is None:
-            return
-
-        try:
-            chunk = decode_action_chunk(frame=frame)
-        except ValueError as error:
-            self.__logger.logw(
-                f"chunk skipped: decode failed: {error}")
+        frames = self.__policy_middleware.request_chunk()
+        if not frames:
             return
 
         action_process = self.__action_process
         if action_process is None:
             return
 
-        self.__write_action(chunk=chunk)
-        action_process.push_chunk(chunk=chunk)
+        for frame in frames:
+            try:
+                chunk = decode_action_chunk(frame=frame)
+            except ValueError as error:
+                self.__logger.logw(
+                    f"chunk skipped: decode failed: {error}")
+                continue
+
+            self.__write_action(chunk=chunk)
+            action_process.push_chunk(chunk=chunk)
 
     def __publish_observation(self) -> None:
         """Push the newest observation and publish the assembled frame."""
@@ -703,7 +709,7 @@ class DualManipPolicyClient:
 
         if (self.__state_machine.state != STATE_RUNNING
                 and self.__slow_due):
-            self.__policy_middleware.request_chunk()
+            self.__policy_middleware.clear_chunk()
 
         self.__inference_count += 1
         if self.__inference_count >= self.__obs_decim:

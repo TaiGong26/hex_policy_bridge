@@ -110,16 +110,29 @@ class PolicyMiddleware:
         self.__mid_ware.pub(self.__inference_topic, pack(frame=frame))
         return True
 
-    def request_chunk(self) -> dict | None:
-        """Return the newest queued action chunk, emptying the queue.
+    def request_chunk(self) -> list[dict]:
+        """Return every queued action chunk, emptying the queue.
+
+        Every frame is handed over, oldest first: the chunks of one link
+        overlap in time, so keeping only the newest would lose the overlap
+        the action window blends across.
 
         Returns:
-            dict | None: Frame with the keys of ``DualArmActionManipFrame``,
-            ``None`` when the queue is empty.
+            list[dict]: Frames with the keys of ``DualArmActionManipFrame``,
+            oldest first; an empty list when the queue is empty.
         """
-        if not self.__res_chunck:
-            return None
-        return HexZenohNode.deque_helper(self.__res_chunck, latest=True)
+        frames: list[dict] = []
+        while self.__res_chunck:
+            frames.append(self.__res_chunck.popleft())
+        return frames
+
+    def clear_chunk(self) -> None:
+        """Drop every queued action chunk.
+
+        Used where the frames are known to be useless, such as while no task
+        runs, so the queue stops filling up and warning.
+        """
+        self.__res_chunck.clear()
 
     def __on_action_payload(self, payload: bytes) -> None:
         """Check one action payload and append it, dropping a bad one.
