@@ -473,6 +473,8 @@ class DualManipPolicyClient:
         self.__end_recording()
         if self.__action_process is not None:
             self.__action_process.reset()
+        if self.__observation is not None:
+            self.__observation.reset()
 
         with self.__state_lock:
             self.__stale_source_warned = False
