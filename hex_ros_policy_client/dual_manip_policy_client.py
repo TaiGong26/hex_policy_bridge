@@ -131,8 +131,6 @@ class DualManipPolicyClient:
         self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ready_prompted = False
-        self.__obs_count = 0
-        self.__inference_count = 0
         self.__state_lock = threading.Lock()
 
         self.__shutdown_done = False
@@ -294,17 +292,25 @@ class DualManipPolicyClient:
 
         rate = float(self.__params["rate_obs_pub"])
         control_rate = float(self.__params["rate_ros"])
-        self.__obs_decim = max(1, int(round(control_rate / rate)))
-        slow_rate = float(self.__params["rate_slow_task"])
-        self.__slow_decim = max(1, int(round(control_rate / slow_rate)))
+        keyboard_rate = float(self.__params["rate_keyboard"])
+        rtc_rate = float(self.__params["rate_rtc"])
         write_rate = float(self.__params["rate_csv_write"])
-        self.__csv_decim = (
-            0 if write_rate <= 0
-            else max(1, int(round(control_rate / write_rate))))
-        self.__slow_count = 0
-        self.__csv_count = 0
-        self.__slow_due = True
-        self.__csv_due = True
+        obs_decim = max(1, int(round(control_rate / rate)))
+        self.__rate_param = {
+            "obs": {"cnt": 0, "decim": obs_decim},
+            "inference": {"cnt": 0, "decim": obs_decim},
+            "keyboard": {
+                "cnt": 0,
+                "decim": max(1, int(round(control_rate / keyboard_rate)))},
+            "rtc": {
+                "cnt": 0,
+                "decim": max(1, int(round(control_rate / rtc_rate)))},
+            "csv": {
+                "cnt": 0,
+                "decim": (
+                    0 if write_rate <= 0
+                    else max(1, int(round(control_rate / write_rate))))},
+        }
 
         keys = {}
         for role in _KEY_ROLES:
@@ -435,7 +441,7 @@ class DualManipPolicyClient:
             return
 
         recorder = self.__recorder
-        if recorder is not None and self.__csv_due:
+        if recorder is not None:
             recorder.write_weighted(
                 stamp_ns=self.__current_timestamp, target=target)
 
@@ -663,6 +669,26 @@ class DualManipPolicyClient:
         with self.__state_lock:
             return self.__current_timestamp - self.__state_since_ns
 
+    def __rate_tick(self, name: str) -> bool:
+        """Advance one decimated task and report whether it is due.
+
+        A decimation of zero means the task runs on every control tick.
+
+        Args:
+            name (str): Task name, one key of the rate table.
+
+        Returns:
+            bool: Whether the task is due on this tick.
+        """
+        param = self.__rate_param[name]
+        if param["decim"] == 0:
+            return True
+        param["cnt"] += 1
+        if param["cnt"] < param["decim"]:
+            return False
+        param["cnt"] = 0
+        return True
+
     def __step(self) -> None:
         """Gather the data of this tick and publish the observation.
 
@@ -676,13 +702,9 @@ class DualManipPolicyClient:
         with self.__state_lock:
             self.__current_timestamp = now_ns
 
-        self.__slow_count += 1
-        if self.__slow_count >= self.__slow_decim:
-            self.__slow_count = 0
-            self.__slow_due = True
+        if self.__rate_tick("keyboard"):
             self.__read_keys()
-        else:
-            self.__slow_due = False
+        rtc_due = self.__rate_tick("rtc")
 
         if self.__key_events.get("exit"):
             self.__logger.logi(
@@ -693,27 +715,17 @@ class DualManipPolicyClient:
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
 
-        self.__csv_count += 1
-        if self.__csv_decim == 0 or self.__csv_count >= self.__csv_decim:
-            self.__csv_count = 0
-            self.__csv_due = True
+        if self.__rate_tick("csv"):
             self.__write_arm_state(obs=self.__current_obs)
-        else:
-            self.__csv_due = False
 
         if self.__state_machine.state == STATE_RUNNING:
-            self.__obs_count += 1
-            if self.__obs_count >= self.__obs_decim:
-                self.__obs_count = 0
+            if self.__rate_tick("obs"):
                 self.__publish_observation()
 
-        if (self.__state_machine.state != STATE_RUNNING
-                and self.__slow_due):
+        if self.__state_machine.state != STATE_RUNNING and rtc_due:
             self.__policy_middleware.clear_chunk()
 
-        self.__inference_count += 1
-        if self.__inference_count >= self.__obs_decim:
-            self.__inference_count = 0
+        if self.__rate_tick("inference"):
             enabled = self.__state_machine.state == STATE_RUNNING
             self.__policy_middleware.pub_inference_state(
                 frame=build_inference_frame(enabled=enabled))

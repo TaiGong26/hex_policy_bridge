@@ -10,8 +10,12 @@ dual_manip_policy_client:
     # Observation publish rate, Hz, decimated from rate_ros.
     rate_obs_pub: 30.0
 
-    # Rate of the slow tasks, Hz: keyboard read and chunk request.
-    rate_slow_task: 100.0
+    # Keyboard read rate, Hz; decimated by a counter, not by time.
+    rate_keyboard: 100.0
+
+    # Chunk clear rate, Hz; stale chunks are dropped at this rate while the
+    # node is not running.
+    rate_rtc: 100.0
 
     # CSV write rate, Hz; 0 writes on every control tick.
     rate_csv_write: 100.0

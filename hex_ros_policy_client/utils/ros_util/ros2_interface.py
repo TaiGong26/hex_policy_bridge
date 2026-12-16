@@ -55,7 +55,8 @@ class DataInterface(InterfaceBase):
         ### parameters
         self.__node.declare_parameter('rate_ros', 1000.0)
         self.__node.declare_parameter('rate_obs_pub', 30.0)
-        self.__node.declare_parameter('rate_slow_task', 100.0)
+        self.__node.declare_parameter('rate_keyboard', 100.0)
+        self.__node.declare_parameter('rate_rtc', 100.0)
         self.__node.declare_parameter('rate_csv_write', 0.0)
         self.__node.declare_parameter('stable_duration_s', 2.0)
         self.__node.declare_parameter('arrive_threshold', 0.05)
@@ -81,8 +82,10 @@ class DataInterface(InterfaceBase):
             self.__node.get_parameter('rate_ros').value,
             "rate_obs_pub":
             self.__node.get_parameter('rate_obs_pub').value,
-            "rate_slow_task":
-            self.__node.get_parameter('rate_slow_task').value,
+            "rate_keyboard":
+            self.__node.get_parameter('rate_keyboard').value,
+            "rate_rtc":
+            self.__node.get_parameter('rate_rtc').value,
             "rate_csv_write":
             self.__node.get_parameter('rate_csv_write').value,
             "stable_duration_s":
