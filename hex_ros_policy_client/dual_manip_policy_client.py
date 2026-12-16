@@ -432,10 +432,6 @@ class DualManipPolicyClient:
 
         self.__stale_source_warned = False
 
-        # the target of a chunk only advances at the rtc rate
-        if not self.__rtc_due:
-            return
-
         # get target and dispatch
         action_process = self.__action_process
         if action_process is None:
@@ -473,6 +469,8 @@ class DualManipPolicyClient:
         self.__end_recording()
         if self.__action_process is not None:
             self.__action_process.reset()
+        if self.__observation is not None:
+            self.__observation.reset()
 
         with self.__state_lock:
             self.__stale_source_warned = False
