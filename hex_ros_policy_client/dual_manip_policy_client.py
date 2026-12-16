@@ -131,7 +131,7 @@ class DualManipPolicyClient:
         self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ready_prompted = False
-        self.__rtc_due = True
+        self.__last_target = None
         self.__state_lock = threading.Lock()
 
         self.__shutdown_done = False
@@ -299,7 +299,6 @@ class DualManipPolicyClient:
         obs_decim = max(1, int(round(control_rate / rate)))
         self.__rate_param = {
             "obs": {"cnt": 0, "decim": obs_decim},
-            "inference": {"cnt": 0, "decim": obs_decim},
             "keyboard": {
                 "cnt": 0,
                 "decim": max(1, int(round(control_rate / keyboard_rate)))},
@@ -432,23 +431,24 @@ class DualManipPolicyClient:
 
         self.__stale_source_warned = False
 
-        # the target of a chunk only advances at the rtc rate
-        if not self.__rtc_due:
-            return
-
         # get target and dispatch
         action_process = self.__action_process
         if action_process is None:
             return
 
-        target = action_process.get_target()
+        # the target advances at the rtc rate, the command repeats every tick
+        if self.__rate_due("rtc"):
+            target = action_process.get_target()
+            if target is not None:
+                self.__last_target = target
+                recorder = self.__recorder
+                if recorder is not None:
+                    recorder.write_weighted(
+                        stamp_ns=self.__current_timestamp, target=target)
+
+        target = self.__last_target
         if target is None:
             return
-
-        recorder = self.__recorder
-        if recorder is not None:
-            recorder.write_weighted(
-                stamp_ns=self.__current_timestamp, target=target)
 
         self.__robot.send_ctrl(target=target)
 
@@ -477,6 +477,7 @@ class DualManipPolicyClient:
         with self.__state_lock:
             self.__stale_source_warned = False
 
+        self.__last_target = None
         self.__policy_middleware.clear_chunk()
 
     def __drain_chunks(self) -> None:
@@ -674,25 +675,19 @@ class DualManipPolicyClient:
         with self.__state_lock:
             return self.__current_timestamp - self.__state_since_ns
 
-    def __rate_tick(self, name: str) -> bool:
-        """Advance one decimated task and report whether it is due.
+    def __tick_rates(self) -> None:
+        """Advance every decimated task once per control tick."""
+        for param in self.__rate_param.values():
+            if param["decim"] == 0:
+                continue
+            param["cnt"] += 1
+            if param["cnt"] >= param["decim"]:
+                param["cnt"] = 0
 
-        A decimation of zero means the task runs on every control tick.
-
-        Args:
-            name (str): Task name, one key of the rate table.
-
-        Returns:
-            bool: Whether the task is due on this tick.
-        """
+    def __rate_due(self, name: str) -> bool:
+        """Report whether one decimated task is due on this tick."""
         param = self.__rate_param[name]
-        if param["decim"] == 0:
-            return True
-        param["cnt"] += 1
-        if param["cnt"] < param["decim"]:
-            return False
-        param["cnt"] = 0
-        return True
+        return param["decim"] == 0 or param["cnt"] == 0
 
     def __step(self) -> None:
         """Gather the data of this tick and publish the observation.
@@ -703,13 +698,13 @@ class DualManipPolicyClient:
         ``__current_timestamp``, because reading it per use costs more than
         the rest of the tick.
         """
+        self.__tick_rates()
         now_ns = self.get_now_timestamp()
         with self.__state_lock:
             self.__current_timestamp = now_ns
 
-        if self.__rate_tick("keyboard"):
+        if self.__rate_due("keyboard"):
             self.__read_keys()
-        self.__rtc_due = self.__rate_tick("rtc")
 
         if self.__key_events.get("exit"):
             self.__logger.logi(
@@ -720,17 +715,18 @@ class DualManipPolicyClient:
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
 
-        if self.__rate_tick("csv"):
+        if self.__rate_due("csv"):
             self.__write_arm_state(obs=self.__current_obs)
 
         if self.__state_machine.state == STATE_RUNNING:
-            if self.__rate_tick("obs"):
+            if self.__rate_due("obs"):
                 self.__publish_observation()
 
-        if self.__state_machine.state != STATE_RUNNING and self.__rtc_due:
+        if (self.__state_machine.state != STATE_RUNNING
+                and self.__rate_due("rtc")):
             self.__policy_middleware.clear_chunk()
 
-        if self.__rate_tick("inference"):
+        if self.__rate_due("obs"):
             enabled = self.__state_machine.state == STATE_RUNNING
             self.__policy_middleware.pub_inference_state(
                 frame=build_inference_frame(enabled=enabled))
