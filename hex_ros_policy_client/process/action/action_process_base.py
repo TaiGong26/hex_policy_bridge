@@ -194,7 +194,7 @@ class ActionProcessBase(ABC):
         return anchor
 
     @abstractmethod
-    def push_chunk(self, chunk: dict) -> None:
+    def push_chunk(self, chunk: dict) -> bool:
         """Accept one chunk received from the model side.
 
         A chunk that cannot be used is dropped with a warning rather than
@@ -207,6 +207,10 @@ class ActionProcessBase(ABC):
                 shaped ``steps x dof`` with ``dof`` 1 for a gripper, keyed by
                 the name the model uses; the implementation turns those lists
                 into arrays, the protocol helper does not.
+
+        Returns:
+            bool: ``True`` when the chunk was stored, ``False`` when it
+            was dropped.
         """
 
     @abstractmethod

@@ -95,7 +95,7 @@ _LAYOUT.update({
     ),
     "action": _FileSpec(
         static=("wall_ms", "target_ms", "header_secs", "header_nsecs",
-                "delta_time_ms", "action_mode", "index"),
+                "delta_time_ms", "action_mode", "chunk_index", "index"),
         prefixes=("action_raw", "action_grip"),
     ),
     "weighted": _FileSpec(
@@ -222,7 +222,8 @@ class _CsvFiles:
             target_ns = (stamp_ns + row["index"] * row["step_ms"] * _NS_PER_MS)
             body = [str(wall_ms), f"{target_ns / _NS_PER_MS:.3f}",
                     str(stamp_ns // _NS_PER_S), str(stamp_ns % _NS_PER_S),
-                    str(row["step_ms"]), row["mode"], str(row["index"])]
+                    str(row["step_ms"]), row["mode"], str(row["flag"]),
+                    str(row["index"])]
         else:
             body = [str(wall_ms), f"{stamp_ns / _NS_PER_MS:.3f}"]
         body.extend(row["cells"])
@@ -392,6 +393,7 @@ class CsvRecorder:
         self.__segment = 0
         self.__segment_open = False
         self.__dropped = 0
+        self.__chunk_index = 0
         self.__closed = False
         self.__start()
         atexit.register(self.close)
@@ -486,6 +488,8 @@ class CsvRecorder:
         stamp_ns = int(chunk.get("stamp_ns") or 0)
         step_ms = int(chunk.get("chunk_step_interval_ms") or 0)
         mode = str(chunk.get("action_mode") or "")
+        chunk_index = self.__chunk_index
+        self.__chunk_index += 1
         arms = chunk.get("arm") or {}
         grips = chunk.get("grip") or {}
         for name in list(arms) + [key for key in grips if key not in arms]:
@@ -502,7 +506,7 @@ class CsvRecorder:
                     kind="action", name=name,
                     groups=[arm_rows[index], grip_row],
                     stamp_ns=stamp_ns, index=index, step_ms=step_ms,
-                    mode=mode)
+                    mode=mode, flag=chunk_index)
 
     def write_weighted(self, stamp_ns: int, target: ControlIntent) -> None:
         """Pack the blended target of one control tick.

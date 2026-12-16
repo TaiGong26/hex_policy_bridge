@@ -123,7 +123,7 @@ class ActionWindowQuery(ActionProcessBase):
         self.__latched_step_ns = 0
         self.__last_query_ns = 0
 
-    def push_chunk(self, chunk: dict) -> None:
+    def push_chunk(self, chunk: dict) -> bool:
         """Accept one decoded chunk and store its points.
 
         The steps are restored to absolute values on arrival; an unusable
@@ -131,6 +131,10 @@ class ActionWindowQuery(ActionProcessBase):
 
         Args:
             chunk (dict): Decoded chunk of the protocol.
+
+        Returns:
+            bool: ``True`` when the chunk was stored, ``False`` when it
+            was dropped.
         """
         try:
             points = self.__chunk_to_points(chunk=chunk)
@@ -138,10 +142,11 @@ class ActionWindowQuery(ActionProcessBase):
             self._logger.logw(
                 "[chunk.push/schema_invalid] action chunk dropped: "
                 f"invalid structure: {error}")
-            return
+            return False
         if points is None:
-            return
+            return False
         self.__store_points(points=points)
+        return True
 
     def get_target(
         self,

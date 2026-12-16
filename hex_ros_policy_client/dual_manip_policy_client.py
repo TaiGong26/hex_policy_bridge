@@ -131,6 +131,7 @@ class DualManipPolicyClient:
         self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ready_prompted = False
+        self.__rtc_due = True
         self.__state_lock = threading.Lock()
 
         self.__shutdown_done = False
@@ -431,6 +432,10 @@ class DualManipPolicyClient:
 
         self.__stale_source_warned = False
 
+        # the target of a chunk only advances at the rtc rate
+        if not self.__rtc_due:
+            return
+
         # get target and dispatch
         action_process = self.__action_process
         if action_process is None:
@@ -501,8 +506,8 @@ class DualManipPolicyClient:
                     f"chunk skipped: decode failed: {error}")
                 continue
 
-            self.__write_action(chunk=chunk)
-            action_process.push_chunk(chunk=chunk)
+            if action_process.push_chunk(chunk=chunk):
+                self.__write_action(chunk=chunk)
 
     def __publish_observation(self) -> None:
         """Push the newest observation and publish the assembled frame."""
@@ -704,7 +709,7 @@ class DualManipPolicyClient:
 
         if self.__rate_tick("keyboard"):
             self.__read_keys()
-        rtc_due = self.__rate_tick("rtc")
+        self.__rtc_due = self.__rate_tick("rtc")
 
         if self.__key_events.get("exit"):
             self.__logger.logi(
@@ -722,7 +727,7 @@ class DualManipPolicyClient:
             if self.__rate_tick("obs"):
                 self.__publish_observation()
 
-        if self.__state_machine.state != STATE_RUNNING and rtc_due:
+        if self.__state_machine.state != STATE_RUNNING and self.__rtc_due:
             self.__policy_middleware.clear_chunk()
 
         if self.__rate_tick("inference"):
