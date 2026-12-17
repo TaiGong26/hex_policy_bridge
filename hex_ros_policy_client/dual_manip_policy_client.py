@@ -48,14 +48,6 @@ class DualManipPolicyClient:
 
     __MIDDLEWARE_QUEUE_MAX = 100
 
-    __STATE_NAMES = (
-        __STATE_INIT,
-        __STATE_RETURN_TO_STABLE,
-        __STATE_WAITING,
-        __STATE_RUNNING,
-        __STATE_EXIT,
-    )
-
     __TRANSITIONS = (
         (__STATE_INIT, __STATE_RETURN_TO_STABLE),
         (__STATE_INIT, __STATE_EXIT),
@@ -179,9 +171,15 @@ class DualManipPolicyClient:
                 ))
             self.__recorder = self.__build_recorder()
 
-            for name in self.__STATE_NAMES:
-                callback = getattr(
-                    self, f"_DualManipPolicyClient__{name.lower()}_behavior")
+            state_handlers = {
+                self.__STATE_INIT: self.__handle_init,
+                self.__STATE_RETURN_TO_STABLE: self.__handle_return_to_stable,
+                self.__STATE_WAITING: self.__handle_waiting,
+                self.__STATE_RUNNING: self.__handle_running,
+                self.__STATE_EXIT: self.__handle_exit,
+            }
+
+            for name, callback in state_handlers.items():
                 self.__state_machine.register_state(
                     name=name, callback=callback)
 
@@ -390,7 +388,7 @@ class DualManipPolicyClient:
         return param["decim"] == 0 or param["cnt"] == 0
 
 
-    def __init_behavior(self) -> None:
+    def __handle_init(self) -> None:
         """Wait for every device, then for the operator to accept the robot.
 
         The timeout covers device arrival only. Once devices reported, the
@@ -428,7 +426,7 @@ class DualManipPolicyClient:
                 f"robot accepted: "
                 f"key {self.__keyboard_keys['return_stable']} went down")
 
-    def __return_to_stable_behavior(self) -> None:
+    def __handle_return_to_stable(self) -> None:
         """Ramp every arm to its stable pose and wait for the arrival."""
         arrived = self.__robot.move_to_stable(
             duration_ns=self.__stable_duration_ns,
@@ -438,7 +436,7 @@ class DualManipPolicyClient:
         if arrived or self.__elapsed_ns() >= self.__stable_duration_ns:
             self.__transition_to(self.__STATE_WAITING)
 
-    def __waiting_behavior(self) -> None:
+    def __handle_waiting(self) -> None:
         """Hold the stable pose until the operator starts the task."""
         self.__robot.hold_position()
 
@@ -450,7 +448,7 @@ class DualManipPolicyClient:
                 f"task started: "
                 f"key {self.__keyboard_keys['start']} went down")
 
-    def __running_behavior(self) -> None:
+    def __handle_running(self) -> None:
         """Drain chunks, check safety, and dispatch targets to the robot."""
         # drain queued action chunks to the action process
         self.__drain_chunks()
@@ -515,7 +513,7 @@ class DualManipPolicyClient:
                 f"back to stable: "
                 f"task ran {self.__params['max_episode_s']}s")
 
-    def __exit_behavior(self) -> None:
+    def __handle_exit(self) -> None:
         """Release every resource once the terminal state is entered."""
         self.__clear_episode()
         self.shutdown()
