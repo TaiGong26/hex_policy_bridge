@@ -27,24 +27,6 @@ from .protocol.proto_helper import (
 )
 from .utils import DataInterface
 from .utils.common_util.csv_recorder import CsvRecorder
-from .utils.probe import auto_enable, probe
-
-NS_PER_MS = 1_000_000
-NS_PER_S = 1_000_000_000
-
-STATE_INIT = "INIT"
-STATE_RETURN_TO_STABLE = "RETURN_TO_STABLE"
-STATE_WAITING = "WAITING"
-STATE_RUNNING = "RUNNING"
-STATE_EXIT = "EXIT"
-
-REASON_EXIT = "exit"
-REASON_INIT_TIMEOUT = "init_timeout"
-REASON_KEYBOARD_EXIT = "keyboard_exit"
-
-_KEY_ROLES = ("return_stable", "start", "exit")
-_DEVICE_STALE_FACTOR = 5
-
 
 class DualManipPolicyClient:
     """Policy client for dual manipulator robots with cameras.
@@ -55,23 +37,42 @@ class DualManipPolicyClient:
     states.
     """
 
-    _MIDDLEWARE_QUEUE_MAX = 100
-    _STATE_NAMES = (
-        STATE_INIT,
-        STATE_RETURN_TO_STABLE,
-        STATE_WAITING,
-        STATE_RUNNING,
-        STATE_EXIT,
+    # Constants
+    __NS_PER_MS = 1_000_000
+    __NS_PER_S = 1_000_000_000
+
+    __STATE_INIT = "INIT"
+    __STATE_RETURN_TO_STABLE = "RETURN_TO_STABLE"
+    __STATE_WAITING = "WAITING"
+    __STATE_RUNNING = "RUNNING"
+    __STATE_EXIT = "EXIT"
+
+    __REASON_EXIT = "exit"
+    __REASON_INIT_TIMEOUT = "init_timeout"
+    __REASON_KEYBOARD_EXIT = "keyboard_exit"
+
+    __KEY_ROLES = ("return_stable", "start", "exit")
+    __DEVICE_STALE_FACTOR = 5
+
+    __MIDDLEWARE_QUEUE_MAX = 100
+
+    __STATE_NAMES = (
+        __STATE_INIT,
+        __STATE_RETURN_TO_STABLE,
+        __STATE_WAITING,
+        __STATE_RUNNING,
+        __STATE_EXIT,
     )
-    _TRANSITIONS = (
-        (STATE_INIT, STATE_RETURN_TO_STABLE),
-        (STATE_INIT, STATE_EXIT),
-        (STATE_RETURN_TO_STABLE, STATE_WAITING),
-        (STATE_RETURN_TO_STABLE, STATE_EXIT),
-        (STATE_WAITING, STATE_RUNNING),
-        (STATE_WAITING, STATE_EXIT),
-        (STATE_RUNNING, STATE_RETURN_TO_STABLE),
-        (STATE_RUNNING, STATE_EXIT),
+
+    __TRANSITIONS = (
+        (__STATE_INIT, __STATE_RETURN_TO_STABLE),
+        (__STATE_INIT, __STATE_EXIT),
+        (__STATE_RETURN_TO_STABLE, __STATE_WAITING),
+        (__STATE_RETURN_TO_STABLE, __STATE_EXIT),
+        (__STATE_WAITING, __STATE_RUNNING),
+        (__STATE_WAITING, __STATE_EXIT),
+        (__STATE_RUNNING, __STATE_RETURN_TO_STABLE),
+        (__STATE_RUNNING, __STATE_EXIT),
     )
 
     def __init__(self) -> None:
@@ -90,14 +91,14 @@ class DualManipPolicyClient:
         self.__params = self.__ros_interface.get_client_param()
 
         self.__state_machine = StateMachine(
-            initial_state=STATE_INIT,
+            initial_state=self.__STATE_INIT,
             logger=self.__logger,
         )
         self.__policy_middleware = PolicyMiddleware(
             observation_topic=self.__params["observation_topic"],
             action_topic=self.__params["action_topic"],
             inference_topic=self.__params["inference_topic"],
-            capacity=self._MIDDLEWARE_QUEUE_MAX,
+            capacity=self.__MIDDLEWARE_QUEUE_MAX,
             logger=self.__logger,
         )
         self.__robot = DualManipRobot(
@@ -118,7 +119,7 @@ class DualManipPolicyClient:
 
         # keyboard events of this tick, protected by __key_lock
         self.__key_events: dict[str, bool] = {
-            role: False for role in _KEY_ROLES
+            role: False for role in self.__KEY_ROLES
         }
         self.__key_state: dict[str, bool] = {}
         self.__keyboard_seen = False
@@ -127,7 +128,7 @@ class DualManipPolicyClient:
         # state timing, protected by __state_lock
         self.__state_since_ns = 0
         self.__current_timestamp = 0
-        self.__last_state = STATE_INIT
+        self.__last_state = self.__STATE_INIT
         self.__return_stable_requested = False
         self.__stale_source_warned = False
         self.__ready_prompted = False
@@ -164,9 +165,9 @@ class DualManipPolicyClient:
                     "so no frame can be anchored")
 
             camera_skew_ns = int(
-                self.__params["camera_skew_ms"] * NS_PER_MS)
+                self.__params["camera_skew_ms"] * self.__NS_PER_MS)
             anchor_tolerance_ns = int(
-                self.__params["anchor_tolerance_ms"] * NS_PER_MS)
+                self.__params["anchor_tolerance_ms"] * self.__NS_PER_MS)
 
             self.__observation = PrimaryObservationAssembly(
                 params=PrimaryAssemblyParam(
@@ -185,12 +186,12 @@ class DualManipPolicyClient:
                 ))
             self.__recorder = self.__build_recorder()
 
-            for name in self._STATE_NAMES:
+            for name in self.__STATE_NAMES:
                 callback = getattr(self, f"_DualManipPolicyClient__{name.lower()}_behavior")
                 self.__state_machine.register_state(
                     name=name, callback=callback)
 
-            for source, target in self._TRANSITIONS:
+            for source, target in self.__TRANSITIONS:
                 self.__state_machine.register_transition(
                     source=source, target=target)
 
@@ -207,7 +208,7 @@ class DualManipPolicyClient:
         except Exception as error:  # noqa: BLE001
             self.__logger.logw(
                 f"node cannot start: collaborator assembly failed: {error}")
-            self.__exit_reason = REASON_EXIT
+            self.__exit_reason = self.__REASON_EXIT
             self.shutdown()
 
     def run(self) -> None:
@@ -220,7 +221,7 @@ class DualManipPolicyClient:
             self.__step()
             self.__state_machine.step()
 
-            if self.__state_machine.state == STATE_EXIT:
+            if self.__state_machine.state == self.__STATE_EXIT:
                 break
 
             self.__ros_interface.sleep()
@@ -235,10 +236,10 @@ class DualManipPolicyClient:
             reason (str): Reason kept for the log line of the exit.
         """
         self.__exit_reason = reason
-        if self.__state_machine.state == STATE_EXIT:
+        if self.__state_machine.state == self.__STATE_EXIT:
             return
 
-        self.__state_machine.transition_to(STATE_EXIT)
+        self.__state_machine.transition_to(self.__STATE_EXIT)
 
     def shutdown(self) -> None:
         """Release every resource once.
@@ -273,7 +274,7 @@ class DualManipPolicyClient:
             int: Current time in nanoseconds.
         """
         stamp = self.__ros_interface.get_nowstamp()
-        return int(stamp.sec) * NS_PER_S + int(stamp.nanosec)
+        return int(stamp.sec) * self.__NS_PER_S + int(stamp.nanosec)
 
     def __read_scalars(self) -> None:
         """Convert time limits and decimation once, at construction.
@@ -283,13 +284,13 @@ class DualManipPolicyClient:
                 two keys share the same letter.
         """
         self.__init_timeout_ns = int(
-            self.__params["init_timeout_s"] * NS_PER_S)
+            self.__params["init_timeout_s"] * self.__NS_PER_S)
         self.__stable_duration_ns = int(
-            self.__params["stable_duration_s"] * NS_PER_S)
+            self.__params["stable_duration_s"] * self.__NS_PER_S)
         self.__arrive_threshold = float(self.__params["arrive_threshold"])
-        self.__episode_ns = int(self.__params["max_episode_s"] * NS_PER_S)
+        self.__episode_ns = int(self.__params["max_episode_s"] * self.__NS_PER_S)
         self.__freshness_ns = int(
-            self.__params["data_freshness_ms"] * NS_PER_MS)
+            self.__params["data_freshness_ms"] * self.__NS_PER_MS)
 
         rate = float(self.__params["rate_obs_pub"])
         control_rate = float(self.__params["rate_ros"])
@@ -313,7 +314,7 @@ class DualManipPolicyClient:
         }
 
         keys = {}
-        for role in _KEY_ROLES:
+        for role in self.__KEY_ROLES:
             letter = str(self.__params[f"key_{role}"])
             if (len(letter) != 1 or not letter.isascii()
                     or not letter.isalpha() or not letter.islower()):
@@ -349,7 +350,7 @@ class DualManipPolicyClient:
                     f"{self.__params['init_timeout_s']}s, "
                     f"devices_ready={self.__devices_ready()}, "
                     f"keyboard_ready={self.__keyboard_seen}")
-                self.request_exit(reason=REASON_INIT_TIMEOUT)
+                self.request_exit(reason=self.__REASON_INIT_TIMEOUT)
 
             return
 
@@ -363,7 +364,7 @@ class DualManipPolicyClient:
         # execute the deferred request
         if self.__return_stable_requested:
             self.__return_stable_requested = False
-            self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logi(
                 f"robot accepted: "
@@ -379,7 +380,7 @@ class DualManipPolicyClient:
         )
 
         if arrived or self.__elapsed_ns() >= self.__stable_duration_ns:
-            self.__state_machine.transition_to(STATE_WAITING)
+            self.__state_machine.transition_to(self.__STATE_WAITING)
 
     def __waiting_behavior(self) -> None:
         """Hold the stable pose until the operator starts the task."""
@@ -389,7 +390,7 @@ class DualManipPolicyClient:
 
         if self.__key_events.get("start"):
             self.__begin_recording()
-            self.__state_machine.transition_to(STATE_RUNNING)
+            self.__state_machine.transition_to(self.__STATE_RUNNING)
 
             self.__logger.logi(
                 f"task started: "
@@ -405,7 +406,7 @@ class DualManipPolicyClient:
         # check return_stable key: operator ends the task
         if self.__key_events.get("return_stable"):
             self.__clear_episode()
-            self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logi(
                 f"back to stable: "
@@ -414,7 +415,7 @@ class DualManipPolicyClient:
 
         # check device staleness: a source stopped delivering
         now_ns = self.__current_timestamp
-        source_limit_ns = self.__freshness_ns * _DEVICE_STALE_FACTOR
+        source_limit_ns = self.__freshness_ns * self.__DEVICE_STALE_FACTOR
         stale_name, stale_age_ns = self.__stale_source(now_ns=now_ns)
 
         if stale_age_ns > source_limit_ns:
@@ -422,8 +423,8 @@ class DualManipPolicyClient:
                 self.__stale_source_warned = True
                 self.__logger.logw(
                     f"Timestamp expired : {stale_name} has no sample for "
-                    f"{stale_age_ns / NS_PER_MS:.1f}ms, limit "
-                    f"{source_limit_ns / NS_PER_MS:.1f}ms")
+                    f"{stale_age_ns / self.__NS_PER_MS:.1f}ms, limit "
+                    f"{source_limit_ns / self.__NS_PER_MS:.1f}ms")
 
             # self.__clear_episode()
             # self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
@@ -456,7 +457,7 @@ class DualManipPolicyClient:
         if (self.__episode_ns > 0
                 and self.__elapsed_ns() >= self.__episode_ns):
             self.__clear_episode()
-            self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
+            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logw(
                 f"back to stable: "
@@ -537,7 +538,7 @@ class DualManipPolicyClient:
                 recorder.write_obs(
                     frame=frame,
                     inference_enabled=(
-                        self.__state_machine.state == STATE_RUNNING),
+                        self.__state_machine.state == self.__STATE_RUNNING),
                 )
 
     def __stale_source(self, now_ns: int) -> tuple[str, int]:
@@ -712,7 +713,7 @@ class DualManipPolicyClient:
             self.__logger.logi(
                 f"stop and exit: "
                 f"key {self.__keys['exit']} went down")
-            self.request_exit(reason=REASON_KEYBOARD_EXIT)
+            self.request_exit(reason=self.__REASON_KEYBOARD_EXIT)
 
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
@@ -720,16 +721,16 @@ class DualManipPolicyClient:
         if self.__rate_due("csv"):
             self.__write_arm_state(obs=self.__current_obs)
 
-        if self.__state_machine.state == STATE_RUNNING:
+        if self.__state_machine.state == self.__STATE_RUNNING:
             if self.__rate_due("obs"):
                 self.__publish_observation()
 
-        if (self.__state_machine.state != STATE_RUNNING
+        if (self.__state_machine.state != self.__STATE_RUNNING
                 and self.__rate_due("rtc")):
             self.__policy_middleware.clear_chunk()
 
         if self.__rate_due("obs"):
-            enabled = self.__state_machine.state == STATE_RUNNING
+            enabled = self.__state_machine.state == self.__STATE_RUNNING
             self.__policy_middleware.pub_inference_state(
                 frame=build_inference_frame(enabled=enabled))
 
@@ -765,7 +766,7 @@ class DualManipPolicyClient:
         keyboard = self.__ros_interface.get_keyboard_state(latest=True)
 
         with self.__key_lock:
-            self.__key_events = {role: False for role in _KEY_ROLES}
+            self.__key_events = {role: False for role in self.__KEY_ROLES}
 
             if keyboard is None:
                 return

@@ -20,11 +20,6 @@ from hex_util_zenoh.proto_util import (
     unpack,
 )
 
-
-# Keys of the enable frame published by this node.
-ENABLE_KEYS = frame_keys(InferenceFrame)
-
-
 class PolicyMiddleware:
     """Transport of the three policy links over one session.
     """

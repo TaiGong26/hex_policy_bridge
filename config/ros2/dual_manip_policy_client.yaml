@@ -8,14 +8,14 @@ dual_manip_policy_client:
 
     # Observation publish rate [Hz] — decimated by a counter, not by time.
     # Observation publish rate, Hz, decimated from rate_ros.
-    rate_obs_pub: 30.0
-
-    # Keyboard read rate, Hz; decimated by a counter, not by time.
-    rate_keyboard: 100.0
+    rate_obs_pub: 33.0
 
     # Chunk clear rate, Hz; stale chunks are dropped at this rate while the
     # node is not running.
-    rate_rtc: 100.0
+    rate_rtc: 33.0
+
+    # Keyboard read rate, Hz; decimated by a counter, not by time.
+    rate_keyboard: 100.0
 
     # CSV write rate, Hz; 0 writes on every control tick.
     rate_csv_write: 100.0
@@ -30,12 +30,12 @@ dual_manip_policy_client:
     init_timeout_s: 5.0
 
     # Maximum task duration [s]; 0 disables the timeout.
-    max_episode_s: 120.0
+    max_episode_s: 0.0
 
     # Age above which an observation source counts as stale [ms].
     data_freshness_ms: 40.0
     camera_skew_ms: 40.0
-    anchor_tolerance_ms: 100.0
+    anchor_tolerance_ms: 40.0
 
     # Policy link keys.
     observation_topic: policy/dual/observation
