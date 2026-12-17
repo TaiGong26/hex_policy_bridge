@@ -70,47 +70,47 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
         self.__camera_sync_tolerance_ns = int(params.camera_sync_tolerance_ns)
 
     def get_obs(self) -> DeviceObservationFrame | None:
-        """Assemble the frame of the primary camera instant.
+        """Assemble the frame anchored to the primary camera's instant.
+
+        Uses the stamp of the primary camera picture as the frame instant,
+        refuses the frame when any camera is missing or sits further than
+        ``camera_sync_tolerance_ns`` from that instant, and delegates the
+        arm interpolation to the base assembler.
 
         Returns:
-            DeviceObservationFrame | None: ``{"stamp_ns", "camera", "arm"}``
-            at the instant of the primary picture, ``None`` when a camera is
-            missing, another camera is too far from the primary one, or a
-            device cannot be blended to that instant.
+            DeviceObservationFrame | None: Frame stamped at the primary
+            camera instant, or ``None`` when the frame is refused.
         """
-        latest_observation = self._latest_observation()
-        if latest_observation is None:
+        latest = self._latest_observation()
+        if latest is None:
             return None
-        
-        primary_sample = latest_observation["camera"].get(
-            self.__primary_camera)
-        if primary_sample is None:
+
+        primary = latest["camera"].get(self.__primary_camera)
+        if primary is None:
             self._logger.logw(
-                f"[obs.assemble/source_missing] whole frame dropped: "
-                f"camera {self.__primary_camera} has no sample")
+                f"[obs.assemble/source_missing] primary camera "
+                f"{self.__primary_camera} missing")
             return None
-        
-        target_ns = primary_sample.rgb.ts_ns
-        for device_name, camera_sample in latest_observation[
-                "camera"].items():
-            if device_name == self.__primary_camera:
+
+        target_ns = primary.rgb.ts_ns
+
+        # validate inter-camera synchronization
+        for name, sample in latest["camera"].items():
+            if name == self.__primary_camera:
                 continue
-            
-            if camera_sample is None:
+
+            if sample is None:
                 self._logger.logw(
-                    f"[obs.assemble/source_missing] whole frame dropped: "
-                    f"camera {device_name} has no sample")
+                    f"[obs.assemble/source_missing] camera {name} missing")
                 return None
-            
-            sync_error_ns = abs(camera_sample.rgb.ts_ns - target_ns)
-            if sync_error_ns > self.__camera_sync_tolerance_ns:
+
+            sync_error = abs(sample.rgb.ts_ns - target_ns)
+            if sync_error > self.__camera_sync_tolerance_ns:
+                limit_ms = time_util.ns_to_ms(self.__camera_sync_tolerance_ns)
+                error_ms = time_util.ns_to_ms(sync_error)
                 self._logger.logw(
-                    f"[obs.assemble/camera_sync] whole frame dropped: "
-                    f"camera {device_name} is "
-                    f"{sync_error_ns / time_util.NS_PER_MS:.1f}ms from "
-                    f"primary {self.__primary_camera}, "
-                    f"limit "
-                    f"{self.__camera_sync_tolerance_ns / time_util.NS_PER_MS:.1f}ms")
+                    f"[obs.assemble/camera_sync] camera {name} skew "
+                    f"{error_ms:.1f}ms > {limit_ms:.1f}ms")
                 return None
-        
-        return self._blend_frame_at(target_ns=target_ns)
+
+        return self._assemble_frame_at(target_ns=target_ns)

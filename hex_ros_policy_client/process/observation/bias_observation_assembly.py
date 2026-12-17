@@ -67,35 +67,37 @@ class BiasObservationAssembly(ObservationFrameAssemblyBase):
         self.__camera_tolerance_ns = int(params.camera_tolerance_ns)
 
     def get_obs(self) -> DeviceObservationFrame | None:
-        """Assemble the frame of the biased instant.
+        """Assemble the frame based on the current clock plus a bias.
+
+        Uses ``now + bias_ns`` as the frame instant, refuses the frame when
+        any camera is missing or sits further than ``camera_tolerance_ns``
+        from that instant, and delegates the arm interpolation to the base
+        assembler.
 
         Returns:
-            DeviceObservationFrame | None: ``{"stamp_ns", "camera", "arm"}``
-            at the biased instant, ``None`` when a camera is missing, a camera
-            is too far from that instant, or a device cannot be blended to it.
+            DeviceObservationFrame | None: Frame stamped at the biased
+            instant, or ``None`` when the frame is refused.
         """
-        latest_observation = self._latest_observation()
-        if latest_observation is None:
+        latest = self._latest_observation()
+        if latest is None:
             return None
-        
+
         target_ns = self._now_ns_fn() + self.__bias_ns
-        
-        for device_name, camera_sample in latest_observation[
-                "camera"].items():
-            if camera_sample is None:
+
+        # validate all cameras against the biased target time
+        for name, sample in latest["camera"].items():
+            if sample is None:
                 self._logger.logw(
-                    f"[obs.assemble/source_missing] whole frame dropped: "
-                    f"camera {device_name} has no sample")
+                    f"[obs.assemble/source_missing] camera {name} missing")
                 return None
-            
-            distance_ns = abs(camera_sample.rgb.ts_ns - target_ns)
-            if distance_ns > self.__camera_tolerance_ns:
+
+            distance = abs(sample.rgb.ts_ns - target_ns)
+            if distance > self.__camera_tolerance_ns:
+                limit_ms = time_util.ns_to_ms(self.__camera_tolerance_ns)
+                error_ms = time_util.ns_to_ms(distance)
                 self._logger.logw(
-                    f"[obs.assemble/camera_stale] whole frame dropped: "
-                    f"camera {device_name} is "
-                    f"{distance_ns / time_util.NS_PER_MS:.1f}ms from "
-                    f"the frame instant, "
-                    f"limit {time_util.ns_to_ms(self.__camera_tolerance_ns):.1f}ms")
+                    f"[obs.assemble/camera_stale] camera {name} distance "
+                    f"{error_ms:.1f}ms > {limit_ms:.1f}ms")
                 return None
-        
-        return self._blend_frame_at(target_ns=target_ns)
+
+        return self._assemble_frame_at(target_ns=target_ns)
