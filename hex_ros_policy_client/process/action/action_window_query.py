@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 from typing import Callable
 
+import copy
 import numpy as np
 
 from ...struct.cmd_struct import (
@@ -170,13 +171,15 @@ class ActionWindowQuery(ActionProcessBase):
     def __gather_samples(
             self,
             points: list[_Setpoint]) -> dict[str, dict[str, list[np.ndarray]]]:
-        """Collect raw values into per-device sample lists."""
+        """Collect raw values into per-device sample lists with deep copies."""
         grouped = {group: {} for group in _COMMANDS}
         for point in points:
             for group, group_ctrl in point.control.items():
                 target_group = grouped[group]
                 for device_name, value in group_ctrl.items():
-                    target_group.setdefault(device_name, []).append(value)
+                    # deep copy every sample from the setpoint buffer
+                    target_group.setdefault(device_name, []).append(
+                        copy.deepcopy(value))
         return grouped
 
     def __blend_samples(
@@ -255,7 +258,8 @@ class ActionWindowQuery(ActionProcessBase):
 
         anchor = None
         if resolver is not as_received:
-            anchor = self._anchor_at(header_ns=stamp_ns, arm_ctrl_mode=arm_mode)
+            anchor = self._match_reference_state(
+                query_ns=stamp_ns, ctrl_mode=arm_mode)
             if anchor is None:
                 raise ValueError(
                     f"no observation anchor found for stamp {stamp_ns}")
