@@ -218,10 +218,10 @@ class DualManipPolicyClient:
         self.__stable_duration_ns = int(
             self.__params["stable_duration_s"] * self.__NS_PER_S)
         self.__arrive_threshold = float(self.__params["arrive_threshold"])
-        self.__episode_ns = int(
+        self.__max_episode_ns = int(
             self.__params["max_episode_s"] * self.__NS_PER_S)
-        self.__freshness_ns = int(
-            self.__params["data_freshness_ms"] * self.__NS_PER_MS)
+        self.__max_sample_age_ns = int(
+            self.__params["max_sample_age_ms"] * self.__NS_PER_MS)
 
         rate = float(self.__params["rate_obs_pub"])
         control_rate = float(self.__params["rate_ros"])
@@ -335,6 +335,63 @@ class DualManipPolicyClient:
         stamp = self.__ros_interface.get_nowstamp()
         return int(stamp.sec) * self.__NS_PER_S + int(stamp.nanosec)
 
+    def __step(self) -> None:
+        """Gather the data of this tick and publish the observation.
+
+        Called once per loop iteration before the state machine step, so
+        the observation of a task leaves before the dispatch of the same
+        tick decides what to send. The clock is read once here and kept in
+        ``__current_timestamp``, because reading it per use costs more than
+        the rest of the tick.
+        """
+        self.__tick_rates()
+        now_ns = self.get_now_timestamp()
+        with self.__state_lock:
+            self.__current_timestamp = now_ns
+
+        if self.__rate_due("keyboard"):
+            self.__read_keyboard()
+
+        if self.__keyboard_events.get("exit"):
+            self.__logger.logi(
+                f"stop and exit: "
+                f"key {self.__keyboard_keys['exit']} went down")
+            self.request_exit()
+
+        with self.__obs_lock:
+            self.__current_obs = self.__robot.read_obs()
+
+        if self.__rate_due("csv"):
+            self.__write_arm_state(obs=self.__current_obs)
+
+        if self.__state_machine.state == self.__STATE_RUNNING:
+            if self.__rate_due("obs"):
+                self.__publish_observation()
+
+        if (self.__state_machine.state != self.__STATE_RUNNING
+                and self.__rate_due("rtc")):
+            self.__policy_middleware.clear_chunk()
+
+        if self.__rate_due("obs"):
+            enabled = self.__state_machine.state == self.__STATE_RUNNING
+            self.__policy_middleware.pub_inference_state(
+                frame=build_inference_frame(enabled=enabled))
+
+    def __tick_rates(self) -> None:
+        """Advance every decimated task once per control tick."""
+        for param in self.__rate_param.values():
+            if param["decim"] == 0:
+                continue
+            param["cnt"] += 1
+            if param["cnt"] >= param["decim"]:
+                param["cnt"] = 0
+
+    def __rate_due(self, name: str) -> bool:
+        """Report whether one decimated task is due on this tick."""
+        param = self.__rate_param[name]
+        return param["decim"] == 0 or param["cnt"] == 0
+
+
     def __init_behavior(self) -> None:
         """Wait for every device, then for the operator to accept the robot.
 
@@ -412,7 +469,7 @@ class DualManipPolicyClient:
 
         # check device staleness: a source stopped delivering
         now_ns = self.__current_timestamp
-        source_limit_ns = self.__freshness_ns * self.__DEVICE_STALE_FACTOR
+        source_limit_ns = self.__max_sample_age_ns * self.__DEVICE_STALE_FACTOR
         stale_name, stale_age_ns = self.__stale_source(now_ns=now_ns)
 
         if stale_age_ns > source_limit_ns:
@@ -451,8 +508,8 @@ class DualManipPolicyClient:
         self.__robot.send_ctrl(target=target)
 
         # check episode timeout: 0 means disabled
-        if (self.__episode_ns > 0
-                and self.__elapsed_ns() >= self.__episode_ns):
+        if (self.__max_episode_ns > 0
+                and self.__elapsed_ns() >= self.__max_episode_ns):
             self.__clear_episode()
             self.__transition_to(self.__STATE_RETURN_TO_STABLE)
 
@@ -587,7 +644,7 @@ class DualManipPolicyClient:
             getattr(rgb, "ts_ns", None)
             or getattr(sample, "stamp_ns", None)
         )
-
+    
     def __devices_ready(self) -> bool:
         """Whether every declared device reported at least once.
 
@@ -609,6 +666,46 @@ class DualManipPolicyClient:
                     present.add(name)
 
         return declared <= present
+    
+    
+    def __elapsed_ns(self) -> int:
+        """Return how long the current state has been running.
+
+        Returns:
+            int: Elapsed time in nanoseconds.
+        """
+        with self.__state_lock:
+            return self.__current_timestamp - self.__state_since_ns
+
+
+    def __read_keyboard(self) -> None:
+        """Read the keyboard once and keep only the edges of this tick.
+
+        A key fires only when it went down since the last message, so holding
+        it does not repeat the action.
+        """
+        keyboard = self.__ros_interface.get_keyboard_state(latest=True)
+
+        self.__keyboard_events = {
+            role: False for role in self.__KEYBOARD_ROLES
+        }
+
+        if keyboard is None:
+            return
+
+        self.__keyboard_seen = True
+
+        for role, field in self.__keyboard_keys.items():
+            pressed = bool(getattr(keyboard, field, False))
+            self.__keyboard_events[role] = (
+                pressed
+                and not self.__keyboard_state.get(field, False)
+            )
+            self.__keyboard_state[field] = pressed
+
+    #####################
+    ### Recorder helpers
+    #####################
 
     def __build_recorder(self) -> CsvRecorder | None:
         """Build the CSV recorder when recording is enabled.
@@ -647,71 +744,6 @@ class DualManipPolicyClient:
         self.__logger.logi(
             f"csv recorder stopped: {recorder.segment_directory} {counts}")
 
-    def __elapsed_ns(self) -> int:
-        """Return how long the current state has been running.
-
-        Returns:
-            int: Elapsed time in nanoseconds.
-        """
-        with self.__state_lock:
-            return self.__current_timestamp - self.__state_since_ns
-
-    def __tick_rates(self) -> None:
-        """Advance every decimated task once per control tick."""
-        for param in self.__rate_param.values():
-            if param["decim"] == 0:
-                continue
-            param["cnt"] += 1
-            if param["cnt"] >= param["decim"]:
-                param["cnt"] = 0
-
-    def __rate_due(self, name: str) -> bool:
-        """Report whether one decimated task is due on this tick."""
-        param = self.__rate_param[name]
-        return param["decim"] == 0 or param["cnt"] == 0
-
-    def __step(self) -> None:
-        """Gather the data of this tick and publish the observation.
-
-        Called once per loop iteration before the state machine step, so
-        the observation of a task leaves before the dispatch of the same
-        tick decides what to send. The clock is read once here and kept in
-        ``__current_timestamp``, because reading it per use costs more than
-        the rest of the tick.
-        """
-        self.__tick_rates()
-        now_ns = self.get_now_timestamp()
-        with self.__state_lock:
-            self.__current_timestamp = now_ns
-
-        if self.__rate_due("keyboard"):
-            self.__read_keyboard()
-
-        if self.__keyboard_events.get("exit"):
-            self.__logger.logi(
-                f"stop and exit: "
-                f"key {self.__keyboard_keys['exit']} went down")
-            self.request_exit()
-
-        with self.__obs_lock:
-            self.__current_obs = self.__robot.read_obs()
-
-        if self.__rate_due("csv"):
-            self.__write_arm_state(obs=self.__current_obs)
-
-        if self.__state_machine.state == self.__STATE_RUNNING:
-            if self.__rate_due("obs"):
-                self.__publish_observation()
-
-        if (self.__state_machine.state != self.__STATE_RUNNING
-                and self.__rate_due("rtc")):
-            self.__policy_middleware.clear_chunk()
-
-        if self.__rate_due("obs"):
-            enabled = self.__state_machine.state == self.__STATE_RUNNING
-            self.__policy_middleware.pub_inference_state(
-                frame=build_inference_frame(enabled=enabled))
-
     def __write_action(self, chunk: dict) -> None:
         """Record one decoded chunk when recording is on.
 
@@ -734,31 +766,6 @@ class DualManipPolicyClient:
         for name, sample in (obs.get("arm") or {}).items():
             if sample is not None:
                 recorder.write_arm_state(name=name, observation=sample)
-
-    def __read_keyboard(self) -> None:
-        """Read the keyboard once and keep only the edges of this tick.
-
-        A key fires only when it went down since the last message, so holding
-        it does not repeat the action.
-        """
-        keyboard = self.__ros_interface.get_keyboard_state(latest=True)
-
-        self.__keyboard_events = {
-            role: False for role in self.__KEYBOARD_ROLES
-        }
-
-        if keyboard is None:
-            return
-
-        self.__keyboard_seen = True
-
-        for role, field in self.__keyboard_keys.items():
-            pressed = bool(getattr(keyboard, field, False))
-            self.__keyboard_events[role] = (
-                pressed
-                and not self.__keyboard_state.get(field, False)
-            )
-            self.__keyboard_state[field] = pressed
 
 
 def main() -> int:

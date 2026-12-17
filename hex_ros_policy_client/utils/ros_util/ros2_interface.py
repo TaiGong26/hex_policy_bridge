@@ -62,7 +62,7 @@ class DataInterface(InterfaceBase):
         self.__node.declare_parameter('arrive_threshold', 0.05)
         self.__node.declare_parameter('init_timeout_s', 5.0)
         self.__node.declare_parameter('max_episode_s', 120.0)
-        self.__node.declare_parameter('data_freshness_ms', 40.0)
+        self.__node.declare_parameter('max_sample_age_ms', 40.0)
         self.__node.declare_parameter('camera_sync_tolerance_ms', 40.0)
         self.__node.declare_parameter('state_match_tolerance', 100.0)
         self.__node.declare_parameter('observation_topic',
@@ -96,8 +96,8 @@ class DataInterface(InterfaceBase):
             self.__node.get_parameter('init_timeout_s').value,
             "max_episode_s":
             self.__node.get_parameter('max_episode_s').value,
-            "data_freshness_ms":
-            self.__node.get_parameter('data_freshness_ms').value,
+            "max_sample_age_ms":
+            self.__node.get_parameter('max_sample_age_ms').value,
             "camera_sync_tolerance_ms":
             self.__node.get_parameter('camera_sync_tolerance_ms').value,
             "state_match_tolerance":

@@ -32,7 +32,7 @@ dual_manip_policy_client:
     max_episode_s: 0.0
 
     # Age above which an observation source counts as stale [ms].
-    data_freshness_ms: 40.0
+    max_sample_age_ms: 40.0
     camera_sync_tolerance_ms: 40.0
     state_match_tolerance: 40.0
 
