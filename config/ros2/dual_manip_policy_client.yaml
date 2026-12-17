@@ -20,7 +20,7 @@ dual_manip_policy_client:
     rate_csv_write: 100.0
 
     # Duration of the interpolation towards the stable pose [s].
-    stable_duration_s: 2.0
+    stable_duration_s: 3.0
 
     # Arrival criterion: per arm joint norm must stay below [rad].
     arrive_threshold: 0.05

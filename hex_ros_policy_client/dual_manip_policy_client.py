@@ -330,7 +330,10 @@ class DualManipPolicyClient:
         """
         stamp = self.__ros_interface.get_nowstamp()
         return time_util.stamp_to_ns(stamp)
-
+    
+    #########################
+    ### step 
+    #########################    
     def __step(self) -> None:
         """Gather the data of this tick and publish the observation.
 
@@ -341,10 +344,12 @@ class DualManipPolicyClient:
         the rest of the tick.
         """
         self.__tick_rates()
+        
         now_ns = self.get_now_timestamp()
         with self.__state_lock:
             self.__current_timestamp = now_ns
 
+        #### keyboard
         if self.__rate_due("keyboard"):
             self.__read_keyboard()
 
@@ -354,39 +359,42 @@ class DualManipPolicyClient:
                 f"key {self.__keyboard_keys['exit']} went down")
             self.request_exit()
 
+        
+        #### read device samples
+        obs = self.__robot.read_obs()
         with self.__obs_lock:
-            self.__current_obs = self.__robot.read_obs()
+            self.__current_obs = obs
 
+        #### write csv
         if self.__rate_due("csv"):
-            self.__write_arm_state(obs=self.__current_obs)
+            self.__write_arm_state(obs=obs)
+        
+        #### publish observation and inference state
+        running = self.__state_machine.state == self.__STATE_RUNNING
+        obs_due = self.__rate_due("obs")
+        if obs_due and running:
+            self.__publish_observation()
 
-        if self.__state_machine.state == self.__STATE_RUNNING:
-            if self.__rate_due("obs"):
-                self.__publish_observation()
-
-        if (self.__state_machine.state != self.__STATE_RUNNING
-                and self.__rate_due("rtc")):
+        if not running and self.__rate_due("rtc"):
             self.__policy_middleware.clear_chunk()
 
-        if self.__rate_due("obs"):
-            enabled = self.__state_machine.state == self.__STATE_RUNNING
+        if obs_due:
             self.__policy_middleware.pub_inference_state(
-                frame=build_inference_frame(enabled=enabled))
+                frame=build_inference_frame(enabled=running))
 
     def __tick_rates(self) -> None:
-        """Advance every decimated task once per control tick."""
+        """Advance every rate counter by one control tick."""
         for param in self.__rate_param.values():
-            if param["decim"] == 0:
-                continue
-            param["cnt"] += 1
-            if param["cnt"] >= param["decim"]:
-                param["cnt"] = 0
+            if param["decim"] > 0:
+                param["cnt"] = (param["cnt"] + 1) % param["decim"]
 
     def __rate_due(self, name: str) -> bool:
-        """Report whether one decimated task is due on this tick."""
-        param = self.__rate_param[name]
-        return param["decim"] == 0 or param["cnt"] == 0
+        """Report whether the task of one rate is due on this tick."""
+        return self.__rate_param[name]["cnt"] == 0
 
+    #########################
+    ### State machine handle
+    #########################    
 
     def __handle_init(self) -> None:
         """Wait for every device, then for the operator to accept the robot.
@@ -407,7 +415,6 @@ class DualManipPolicyClient:
                     f"devices_ready={self.__devices_ready()}, "
                     f"keyboard_ready={self.__keyboard_seen}")
                 self.request_exit()
-
             return
 
         # prompt once
@@ -518,20 +525,6 @@ class DualManipPolicyClient:
         self.__clear_episode()
         self.shutdown()
 
-    def __clear_episode(self) -> None:
-        """Drop what an episode accumulated so the next one starts clean."""
-        self.__end_recording()
-        if self.__action_process is not None:
-            self.__action_process.reset()
-        if self.__observation is not None:
-            self.__observation.reset()
-
-        with self.__state_lock:
-            self.__flags["stale_source_warned"] = False
-
-        self.__last_target = None
-        self.__policy_middleware.clear_chunk()
-
     def __drain_chunks(self) -> None:
         """Take every queued chunk and hand the valid ones to the action
         process.
@@ -619,6 +612,10 @@ class DualManipPolicyClient:
 
         return worst_name, worst_age_ns
 
+    
+    ##########################
+    ### helpers
+    ##########################
     @staticmethod
     def __sample_stamp(sample: Any) -> int | None:
         """Return the stamp of one device sample.
@@ -641,6 +638,29 @@ class DualManipPolicyClient:
             or getattr(sample, "stamp_ns", None)
         )
     
+    def __elapsed_ns(self) -> int:
+        """Return how long the current state has been running.
+
+        Returns:
+            int: Elapsed time in nanoseconds.
+        """
+        with self.__state_lock:
+            return self.__current_timestamp - self.__state_since_ns
+        
+    def __clear_episode(self) -> None:
+        """Drop what an episode accumulated so the next one starts clean."""
+        self.__end_recording()
+        if self.__action_process is not None:
+            self.__action_process.reset()
+        if self.__observation is not None:
+            self.__observation.reset()
+
+        with self.__state_lock:
+            self.__flags["stale_source_warned"] = False
+
+        self.__last_target = None
+        self.__policy_middleware.clear_chunk()        
+    
     def __devices_ready(self) -> bool:
         """Whether every declared device reported at least once.
 
@@ -662,17 +682,6 @@ class DualManipPolicyClient:
                     present.add(name)
 
         return declared <= present
-    
-    
-    def __elapsed_ns(self) -> int:
-        """Return how long the current state has been running.
-
-        Returns:
-            int: Elapsed time in nanoseconds.
-        """
-        with self.__state_lock:
-            return self.__current_timestamp - self.__state_since_ns
-
 
     def __read_keyboard(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.

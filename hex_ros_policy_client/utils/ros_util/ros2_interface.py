@@ -136,7 +136,10 @@ class DataInterface(InterfaceBase):
 
 
     def __spin(self):
-        rclpy.spin(self.__node)
+        try:
+            rclpy.spin(self.__node)
+        except rclpy.executors.ExternalShutdownException:
+            pass
 
     def ok(self):
         return rclpy.ok()
