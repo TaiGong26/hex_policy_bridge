@@ -14,7 +14,7 @@ from .observation_frame_assembly_base import (
     ObservationFrameAssemblyParam,
 )
 
-NS_PER_MS = 1_000_000
+from ...utils import time_util
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class PrimaryAssemblyParam(ObservationFrameAssemblyParam):
     """
 
     primary_camera: str = ""
-    camera_sync_tolerance_ns: int = 50 * NS_PER_MS
+    camera_sync_tolerance_ns: int = 50 * time_util.NS_PER_MS
 
     def __post_init__(self) -> None:
         """Reject a missing primary camera or a bad sync tolerance.
@@ -107,10 +107,10 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
                 self._logger.logw(
                     f"[obs.assemble/camera_sync] whole frame dropped: "
                     f"camera {device_name} is "
-                    f"{sync_error_ns / NS_PER_MS:.1f}ms from "
+                    f"{sync_error_ns / time_util.NS_PER_MS:.1f}ms from "
                     f"primary {self.__primary_camera}, "
                     f"limit "
-                    f"{self.__camera_sync_tolerance_ns / NS_PER_MS:.1f}ms")
+                    f"{self.__camera_sync_tolerance_ns / time_util.NS_PER_MS:.1f}ms")
                 return None
         
         return self._blend_frame_at(target_ns=target_ns)

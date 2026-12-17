@@ -14,7 +14,7 @@ from .observation_frame_assembly_base import (
     ObservationFrameAssemblyParam,
 )
 
-NS_PER_MS = 1_000_000
+from ...utils import time_util
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class BiasAssemblyParam(ObservationFrameAssemblyParam):
     """
 
     bias_ns: int = 0
-    camera_tolerance_ns: int = 50 * NS_PER_MS
+    camera_tolerance_ns: int = 50 * time_util.NS_PER_MS
 
     def __post_init__(self) -> None:
         """Reject a camera tolerance that cannot describe a frame.
@@ -93,9 +93,9 @@ class BiasObservationAssembly(ObservationFrameAssemblyBase):
                 self._logger.logw(
                     f"[obs.assemble/camera_stale] whole frame dropped: "
                     f"camera {device_name} is "
-                    f"{distance_ns / NS_PER_MS:.1f}ms from "
+                    f"{distance_ns / time_util.NS_PER_MS:.1f}ms from "
                     f"the frame instant, "
-                    f"limit {self.__camera_tolerance_ns / NS_PER_MS:.1f}ms")
+                    f"limit {time_util.ns_to_ms(self.__camera_tolerance_ns):.1f}ms")
                 return None
         
         return self._blend_frame_at(target_ns=target_ns)

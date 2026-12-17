@@ -25,7 +25,7 @@ from .protocol.proto_helper import (
     build_observation_frame,
     decode_action_chunk,
 )
-from .utils import DataInterface
+from .utils import DataInterface, time_util
 from .utils.common_util.csv_recorder import CsvRecorder
 
 class DualManipPolicyClient:
@@ -36,10 +36,6 @@ class DualManipPolicyClient:
     action process and the transport. Nothing below the node knows about
     states.
     """
-
-    # Constants
-    __NS_PER_MS = 1_000_000
-    __NS_PER_S = 1_000_000_000
 
     __STATE_INIT = "INIT"
     __STATE_RETURN_TO_STABLE = "RETURN_TO_STABLE"
@@ -160,9 +156,11 @@ class DualManipPolicyClient:
                     "so no frame can be anchored")
 
             camera_sync_tolerance_ns = int(
-                self.__params["camera_sync_tolerance_ms"] * self.__NS_PER_MS)
+                self.__params["camera_sync_tolerance_ms"]
+                * time_util.NS_PER_MS)
             state_match_tolerance_ns = int(
-                self.__params["state_match_tolerance"] * self.__NS_PER_MS)
+                self.__params["state_match_tolerance"]
+                * time_util.NS_PER_MS)
 
             self.__observation = PrimaryObservationAssembly(
                 params=PrimaryAssemblyParam(
@@ -214,14 +212,14 @@ class DualManipPolicyClient:
                 two keys share the same letter.
         """
         self.__init_timeout_ns = int(
-            self.__params["init_timeout_s"] * self.__NS_PER_S)
+            self.__params["init_timeout_s"] * time_util.NS_PER_SEC)
         self.__stable_duration_ns = int(
-            self.__params["stable_duration_s"] * self.__NS_PER_S)
+            self.__params["stable_duration_s"] * time_util.NS_PER_SEC)
         self.__arrive_threshold = float(self.__params["arrive_threshold"])
         self.__max_episode_ns = int(
-            self.__params["max_episode_s"] * self.__NS_PER_S)
+            self.__params["max_episode_s"] * time_util.NS_PER_SEC)
         self.__max_sample_age_ns = int(
-            self.__params["max_sample_age_ms"] * self.__NS_PER_MS)
+            self.__params["max_sample_age_ms"] * time_util.NS_PER_MS)
 
         rate = float(self.__params["rate_obs_pub"])
         control_rate = float(self.__params["rate_ros"])
@@ -333,7 +331,7 @@ class DualManipPolicyClient:
             int: Current time in nanoseconds.
         """
         stamp = self.__ros_interface.get_nowstamp()
-        return int(stamp.sec) * self.__NS_PER_S + int(stamp.nanosec)
+        return time_util.stamp_to_ns(stamp)
 
     def __step(self) -> None:
         """Gather the data of this tick and publish the observation.
@@ -477,8 +475,8 @@ class DualManipPolicyClient:
                 self.__flags["stale_source_warned"] = True
                 self.__logger.logw(
                     f"Timestamp expired : {stale_name} has no sample for "
-                    f"{stale_age_ns / self.__NS_PER_MS:.1f}ms, limit "
-                    f"{source_limit_ns / self.__NS_PER_MS:.1f}ms")
+                    f"{time_util.ns_to_ms(stale_age_ns):.1f}ms, limit "
+                    f"{time_util.ns_to_ms(source_limit_ns):.1f}ms")
 
             # self.__clear_episode()
             # self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)

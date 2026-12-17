@@ -20,7 +20,7 @@ from ...struct.cmd_struct import (
     ControlIntent,
     GripCommand,
 )
-from ...utils import DEFAULT_DECAY, weight_recency
+from ...utils import time_util, DEFAULT_DECAY, weight_recency
 from .action_process_base import ActionProcessBase, ActionProcessParam
 from .action_restore import ACTION_RESTORERS, as_received
 
@@ -31,7 +31,7 @@ DEFAULT_QUEUE_CAPACITY = 100
 # described on ``WindowQueryParam.window_steps``.
 DEFAULT_WINDOW_STEPS = (1.0, 1.0)
 
-NS_PER_MS = 1_000_000
+
 
 _CHUNK_KEYS = ("stamp_ns", "chunk_step_interval_ms", "action_mode",
                "arm_ctrl_mode", "arm", "grip")
@@ -428,7 +428,7 @@ class ActionWindowQuery(ActionProcessBase):
                 f"chunk_step_interval_ms={declared_ms!r} is not a positive "
                 "number of milliseconds")
             return None
-        declared_ns = int(declared_ms) * NS_PER_MS
+        declared_ns = int(declared_ms) * time_util.NS_PER_MS
         if not self.__latched_step_ns:
             self.__latched_step_ns = declared_ns
             return declared_ns

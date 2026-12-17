@@ -14,8 +14,11 @@ from typing import Any, Callable
 
 import numpy as np
 
+from ...utils import time_util
 from ...struct.cmd_struct import ControlIntent
+from ...utils import time_util
 from ...struct.device_struct import DeviceObservationFrame
+from ...utils import time_util
 from ...struct.geom_struct import Pose
 
 # How many observations are kept, so the increments have a reference to use.
@@ -175,7 +178,7 @@ class ActionProcessBase(ABC):
         stamp_ns, values = self.__anchors[index]
         
         if abs(stamp_ns - header_ns) > self.__state_match_tolerance_ns:
-            limit_ms = self.__state_match_tolerance_ns / 1e6
+            limit_ms = self.__state_match_tolerance_ns / time_util.NS_PER_MS
             self._logger.logw(
                 "[chunk.anchor/missing] action chunk dropped: no observation "
                 f"within {limit_ms:.1f}ms of header_ns={header_ns}, "

@@ -32,12 +32,13 @@ from typing import Any, Callable
 import numpy as np
 
 from hex_util_runtime import HexRate
+from ..math_util import time_util
 
 from ...struct.cmd_struct import ControlIntent
 from ...struct.device_struct import ArmObservation, DeviceObservationFrame
 
-_NS_PER_S = 1_000_000_000
-_NS_PER_MS = _NS_PER_S // 1000
+
+_NS_PER_MS = time_util.NS_PER_SEC // 1000
 
 # Every row kind, in one place: the ring stores the index of this tuple, so
 # adding a kind needs one entry here and one in _LAYOUT.
@@ -213,15 +214,15 @@ class _CsvFiles:
         stamp_ns = row["stamp_ns"]
         wall_ms = row["wall_ms"]
         if kind == "arm_state":
-            body = [str(wall_ms), str(stamp_ns // _NS_PER_S),
-                    str(stamp_ns % _NS_PER_S)]
+            body = [str(wall_ms), str(stamp_ns // time_util.NS_PER_SEC),
+                    str(stamp_ns % time_util.NS_PER_SEC)]
         elif kind == "obs":
-            body = [str(wall_ms), str(stamp_ns // _NS_PER_S),
-                    str(stamp_ns % _NS_PER_S), str(row["flag"])]
+            body = [str(wall_ms), str(stamp_ns // time_util.NS_PER_SEC),
+                    str(stamp_ns % time_util.NS_PER_SEC), str(row["flag"])]
         elif kind == "action":
             target_ns = (stamp_ns + row["index"] * row["step_ms"] * _NS_PER_MS)
             body = [str(wall_ms), f"{target_ns / _NS_PER_MS:.3f}",
-                    str(stamp_ns // _NS_PER_S), str(stamp_ns % _NS_PER_S),
+                    str(stamp_ns // time_util.NS_PER_SEC), str(stamp_ns % time_util.NS_PER_SEC),
                     str(row["step_ms"]), row["mode"], str(row["flag"]),
                     str(row["index"])]
         else:
