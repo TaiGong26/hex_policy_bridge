@@ -457,9 +457,6 @@ class DualManipPolicyClient:
 
     def __handle_running(self) -> None:
         """Drain chunks, check safety, and dispatch targets to the robot."""
-        # drain queued action chunks to the action process
-        self.__drain_chunks()
-
         # check return_stable key: operator ends the task
         if self.__keyboard_events.get("return_stable"):
             self.__clear_episode()
@@ -469,7 +466,8 @@ class DualManipPolicyClient:
                 f"back to stable: "
                 f"key {self.__keyboard_keys['return_stable']} went down")
             return
-
+        
+        
         # check device staleness: a source stopped delivering
         now_ns = self.__current_timestamp
         source_limit_ns = self.__max_sample_age_ns * self.__DEVICE_STALE_FACTOR
@@ -482,12 +480,12 @@ class DualManipPolicyClient:
                     f"Timestamp expired : {stale_name} has no sample for "
                     f"{time_util.ns_to_ms(stale_age_ns):.1f}ms, limit "
                     f"{time_util.ns_to_ms(source_limit_ns):.1f}ms")
-
-            # self.__clear_episode()
-            # self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
             return
 
         self.__flags["stale_source_warned"] = False
+        
+        # drain queued action chunks to the action process
+        self.__drain_chunks()
 
         # get target and dispatch
         action_process = self.__action_process
@@ -499,6 +497,7 @@ class DualManipPolicyClient:
             target = action_process.get_target()
             if target is not None:
                 self.__last_target = target
+                
                 recorder = self.__recorder
                 if recorder is not None:
                     recorder.write_weighted(
@@ -511,8 +510,7 @@ class DualManipPolicyClient:
         self.__robot.send_ctrl(target=target)
 
         # check episode timeout: 0 means disabled
-        if (self.__max_episode_ns > 0
-                and self.__elapsed_ns() >= self.__max_episode_ns):
+        if (self.__max_episode_ns > 0 and self.__elapsed_ns() >= self.__max_episode_ns):
             self.__clear_episode()
             self.__transition_to(self.__STATE_RETURN_TO_STABLE)
 

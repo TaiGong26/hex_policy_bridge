@@ -23,7 +23,7 @@ def as_received(received: np.ndarray,
         received (np.ndarray): Values of shape ``(steps, dof)``, already
             absolute, where ``dof`` is the number of joints or dimensions.
         anchor (np.ndarray | None): Ignored, the values need no reference;
-            kept so every restorer takes the same arguments.
+            kept so every resolver takes the same arguments.
 
     Returns:
         np.ndarray: A copy of the received values as float64, so a caller
@@ -51,7 +51,7 @@ def pos_delta(received: np.ndarray,
         ValueError: If ``anchor`` is not given.
     """
     if anchor is None:
-        raise ValueError("anchor is required to restore per step increments")
+        raise ValueError("anchor is required to resolve per step increments")
     return np.asarray(anchor, dtype=np.float64) + np.cumsum(received, axis=0)
 
 
@@ -73,7 +73,7 @@ def pos_diff(received: np.ndarray,
         ValueError: If ``anchor`` is not given.
     """
     if anchor is None:
-        raise ValueError("anchor is required to restore per row differences")
+        raise ValueError("anchor is required to resolve per row differences")
     return np.asarray(anchor, dtype=np.float64) + received
 
 
@@ -100,7 +100,7 @@ def ee_delta(received: np.ndarray,
             quaternion, which names no rotation.
     """
     if anchor is None:
-        raise ValueError("anchor is required to restore per step increments")
+        raise ValueError("anchor is required to resolve per step increments")
 
     poses = np.asarray(received, dtype=np.float64)
 
@@ -136,7 +136,7 @@ def ee_delta(received: np.ndarray,
     return result
 
 
-ACTION_RESTORERS = {
+ACTION_RESOLVERS = {
     ("pos", "abs"): as_received,
     ("pos", "delta"): pos_delta,
     ("pos", "diff"): pos_diff,
@@ -145,7 +145,7 @@ ACTION_RESTORERS = {
 }
 
 
-def received_to_absolute(arm_ctrl_mode: str,
+def resolve_absolute_targets(arm_ctrl_mode: str,
                          action_mode: str,
                          received: np.ndarray,
                          anchor: np.ndarray | None = None) -> np.ndarray:
@@ -167,19 +167,19 @@ def received_to_absolute(arm_ctrl_mode: str,
         every mode except ``abs``, which returns ``received`` unconverted.
 
     Raises:
-        ValueError: If the pair is not in ``ACTION_RESTORERS``, if a mode is
-            not a hashable value, or if the selected restorer is called
+        ValueError: If the pair is not in ``ACTION_RESOLVERS``, if a mode is
+            not a hashable value, or if the selected resolver is called
             without ``anchor``.
     """
     key = (arm_ctrl_mode, action_mode)
     try:
-        restorer = ACTION_RESTORERS.get(key)
+        resolver = ACTION_RESOLVERS.get(key)
     except TypeError as exc:
         raise ValueError(
             f"modes must be hashable strings, got {key!r}") from exc
-    if restorer is None:
+    if resolver is None:
         raise ValueError(
-            f"no restorer for arm_ctrl_mode={arm_ctrl_mode!r} "
+            f"no resolver for arm_ctrl_mode={arm_ctrl_mode!r} "
             f"and action_mode={action_mode!r}, "
-            f"expected one of {sorted(ACTION_RESTORERS)}")
-    return restorer(received, anchor)
+            f"expected one of {sorted(ACTION_RESOLVERS)}")
+    return resolver(received, anchor)
