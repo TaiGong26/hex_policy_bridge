@@ -47,11 +47,7 @@ class DualManipPolicyClient:
     __STATE_RUNNING = "RUNNING"
     __STATE_EXIT = "EXIT"
 
-    __REASON_EXIT = "exit"
-    __REASON_INIT_TIMEOUT = "init_timeout"
-    __REASON_KEYBOARD_EXIT = "keyboard_exit"
-
-    __KEY_ROLES = ("return_stable", "start", "exit")
+    __KEYBOARD_ROLES = ("return_stable", "start", "exit")
     __DEVICE_STALE_FACTOR = 5
 
     __MIDDLEWARE_QUEUE_MAX = 100
@@ -117,26 +113,25 @@ class DualManipPolicyClient:
         self.__current_obs: dict = {"camera": {}, "arm": {}}
         self.__obs_lock = threading.Lock()
 
-        # keyboard events of this tick, protected by __key_lock
-        self.__key_events: dict[str, bool] = {
-            role: False for role in self.__KEY_ROLES
+        # keyboard events of this tick
+        self.__keyboard_events: dict[str, bool] = {
+            role: False for role in self.__KEYBOARD_ROLES
         }
-        self.__key_state: dict[str, bool] = {}
+        self.__keyboard_state: dict[str, bool] = {}
         self.__keyboard_seen = False
-        self.__key_lock = threading.Lock()
 
         # state timing, protected by __state_lock
         self.__state_since_ns = 0
         self.__current_timestamp = 0
-        self.__last_state = self.__STATE_INIT
-        self.__return_stable_requested = False
-        self.__stale_source_warned = False
-        self.__ready_prompted = False
+        self.__flags = {
+            "return_stable_requested": False,
+            "stale_source_warned": False,
+            "ready_prompted": False,
+            "shutdown_done": False,
+        }
         self.__last_target = None
         self.__state_lock = threading.Lock()
 
-        self.__shutdown_done = False
-        self.__exit_reason = ""
         self.__read_scalars()
 
     def start(self) -> None:
@@ -164,30 +159,31 @@ class DualManipPolicyClient:
                     "device table declares no camera, "
                     "so no frame can be anchored")
 
-            camera_skew_ns = int(
-                self.__params["camera_skew_ms"] * self.__NS_PER_MS)
-            anchor_tolerance_ns = int(
-                self.__params["anchor_tolerance_ms"] * self.__NS_PER_MS)
+            camera_sync_tolerance_ns = int(
+                self.__params["camera_sync_tolerance_ms"] * self.__NS_PER_MS)
+            state_match_tolerance_ns = int(
+                self.__params["state_match_tolerance"] * self.__NS_PER_MS)
 
             self.__observation = PrimaryObservationAssembly(
                 params=PrimaryAssemblyParam(
                     now_fn=lambda: self.__current_timestamp,
                     logger=self.__logger,
                     primary_camera=camera_names[0],
-                    camera_skew_ns=camera_skew_ns,
+                    camera_sync_tolerance_ns=camera_sync_tolerance_ns,
                 ))
 
             self.__action_process = ActionWindowQuery(
                 params=WindowQueryParam(
                     arm_names=arm_names,
                     now_fn=lambda: self.__current_timestamp,
-                    anchor_tolerance_ns=anchor_tolerance_ns,
+                    state_match_tolerance_ns=state_match_tolerance_ns,
                     logger=self.__logger,
                 ))
             self.__recorder = self.__build_recorder()
 
             for name in self.__STATE_NAMES:
-                callback = getattr(self, f"_DualManipPolicyClient__{name.lower()}_behavior")
+                callback = getattr(
+                    self, f"_DualManipPolicyClient__{name.lower()}_behavior")
                 self.__state_machine.register_state(
                     name=name, callback=callback)
 
@@ -197,9 +193,8 @@ class DualManipPolicyClient:
 
             self.__policy_middleware.start()
 
-            with self.__state_lock:
-                self.__state_since_ns = self.get_now_timestamp()
-                self.__last_state = self.__state_machine.state
+            # mark the start of the initial state
+            self.__state_since_ns = self.get_now_timestamp()
 
             self.__logger.logi(
                 f"components built, collecting sources "
@@ -208,9 +203,65 @@ class DualManipPolicyClient:
         except Exception as error:  # noqa: BLE001
             self.__logger.logw(
                 f"node cannot start: collaborator assembly failed: {error}")
-            self.__exit_reason = self.__REASON_EXIT
             self.shutdown()
 
+    
+    def __read_scalars(self) -> None:
+        """Convert time limits and decimation once, at construction.
+
+        Raises:
+            ValueError: If a keyboard key is not one lowercase letter, or if
+                two keys share the same letter.
+        """
+        self.__init_timeout_ns = int(
+            self.__params["init_timeout_s"] * self.__NS_PER_S)
+        self.__stable_duration_ns = int(
+            self.__params["stable_duration_s"] * self.__NS_PER_S)
+        self.__arrive_threshold = float(self.__params["arrive_threshold"])
+        self.__episode_ns = int(
+            self.__params["max_episode_s"] * self.__NS_PER_S)
+        self.__freshness_ns = int(
+            self.__params["data_freshness_ms"] * self.__NS_PER_MS)
+
+        rate = float(self.__params["rate_obs_pub"])
+        control_rate = float(self.__params["rate_ros"])
+        keyboard_rate = float(self.__params["rate_keyboard"])
+        rtc_rate = float(self.__params["rate_rtc"])
+        write_rate = float(self.__params["rate_csv_write"])
+        obs_decim = max(1, int(round(control_rate / rate)))
+        self.__rate_param = {
+            "obs": {"cnt": 0, "decim": obs_decim},
+            "keyboard": {
+                "cnt": 0,
+                "decim": max(1, int(round(control_rate / keyboard_rate)))},
+            "rtc": {
+                "cnt": 0,
+                "decim": max(1, int(round(control_rate / rtc_rate)))},
+            "csv": {
+                "cnt": 0,
+                "decim": (
+                    0 if write_rate <= 0
+                    else max(1, int(round(control_rate / write_rate))))},
+        }
+
+        keyboard_keys = {}
+        for role in self.__KEYBOARD_ROLES:
+            letter = str(self.__params[f"key_{role}"])
+            if (len(letter) != 1 or not letter.isascii()
+                    or not letter.isalpha() or not letter.islower()):
+                raise ValueError(
+                    f"key_{role} must be one lowercase letter, "
+                    f"got {letter!r}")
+            keyboard_keys[role] = f"key_{letter}"
+
+        if len(set(keyboard_keys.values())) != len(keyboard_keys):
+            raise ValueError(
+                f"the keyboard keys must differ, "
+                f"got {sorted(keyboard_keys.values())}")
+
+        self.__keyboard_keys = keyboard_keys
+
+    
     def run(self) -> None:
         """Drive the loop until the node reaches EXIT.
 
@@ -226,20 +277,28 @@ class DualManipPolicyClient:
 
             self.__ros_interface.sleep()
 
-    def request_exit(self, reason: str) -> None:
+    def request_exit(self) -> None:
         """Ask for the terminal state without releasing anything.
 
-        Only records the reason and leaves a deferred transition, so this is
-        safe to call from a callback thread.
+        Leaves a deferred transition, so this is safe to call from a
+        callback thread.
+        """
+        self.__transition_to(self.__STATE_EXIT)
+
+    def __transition_to(self, state: str) -> None:
+        """Hand a transition request to the state machine and record the time.
 
         Args:
-            reason (str): Reason kept for the log line of the exit.
+            state (str): Name of the target state.
         """
-        self.__exit_reason = reason
-        if self.__state_machine.state == self.__STATE_EXIT:
+        if self.__state_machine.state == state:
             return
 
-        self.__state_machine.transition_to(self.__STATE_EXIT)
+        self.__state_machine.transition_to(state)
+        with self.__state_lock:
+            self.__state_since_ns = self.__current_timestamp
+
+        self.__logger.logi(f"entering state {state}")
 
     def shutdown(self) -> None:
         """Release every resource once.
@@ -247,9 +306,9 @@ class DualManipPolicyClient:
         The order is fixed: robot first, then transport, then interface.
         Each step is isolated so a failure in one does not skip the others.
         """
-        if self.__shutdown_done:
+        if self.__flags["shutdown_done"]:
             return
-        self.__shutdown_done = True
+        self.__flags["shutdown_done"] = True
 
         self.__end_recording()
         try:
@@ -276,71 +335,15 @@ class DualManipPolicyClient:
         stamp = self.__ros_interface.get_nowstamp()
         return int(stamp.sec) * self.__NS_PER_S + int(stamp.nanosec)
 
-    def __read_scalars(self) -> None:
-        """Convert time limits and decimation once, at construction.
-
-        Raises:
-            ValueError: If a keyboard key is not one lowercase letter, or if
-                two keys share the same letter.
-        """
-        self.__init_timeout_ns = int(
-            self.__params["init_timeout_s"] * self.__NS_PER_S)
-        self.__stable_duration_ns = int(
-            self.__params["stable_duration_s"] * self.__NS_PER_S)
-        self.__arrive_threshold = float(self.__params["arrive_threshold"])
-        self.__episode_ns = int(self.__params["max_episode_s"] * self.__NS_PER_S)
-        self.__freshness_ns = int(
-            self.__params["data_freshness_ms"] * self.__NS_PER_MS)
-
-        rate = float(self.__params["rate_obs_pub"])
-        control_rate = float(self.__params["rate_ros"])
-        keyboard_rate = float(self.__params["rate_keyboard"])
-        rtc_rate = float(self.__params["rate_rtc"])
-        write_rate = float(self.__params["rate_csv_write"])
-        obs_decim = max(1, int(round(control_rate / rate)))
-        self.__rate_param = {
-            "obs": {"cnt": 0, "decim": obs_decim},
-            "keyboard": {
-                "cnt": 0,
-                "decim": max(1, int(round(control_rate / keyboard_rate)))},
-            "rtc": {
-                "cnt": 0,
-                "decim": max(1, int(round(control_rate / rtc_rate)))},
-            "csv": {
-                "cnt": 0,
-                "decim": (
-                    0 if write_rate <= 0
-                    else max(1, int(round(control_rate / write_rate))))},
-        }
-
-        keys = {}
-        for role in self.__KEY_ROLES:
-            letter = str(self.__params[f"key_{role}"])
-            if (len(letter) != 1 or not letter.isascii()
-                    or not letter.isalpha() or not letter.islower()):
-                raise ValueError(
-                    f"key_{role} must be one lowercase letter, "
-                    f"got {letter!r}")
-            keys[role] = f"key_{letter}"
-
-        if len(set(keys.values())) != len(keys):
-            raise ValueError(
-                f"the keyboard keys must differ, "
-                f"got {sorted(keys.values())}")
-
-        self.__keys = keys
-
     def __init_behavior(self) -> None:
         """Wait for every device, then for the operator to accept the robot.
 
         The timeout covers device arrival only. Once devices reported, the
         node waits for the return_stable key without a deadline.
         """
-        self.__note_state_entry()
-
         # keep the request if the operator pressed before devices were ready
-        if self.__key_events.get("return_stable"):
-            self.__return_stable_requested = True
+        if self.__keyboard_events.get("return_stable"):
+            self.__flags["return_stable_requested"] = True
 
         # wait until every device and the keyboard reported
         if not (self.__devices_ready() and self.__keyboard_seen):
@@ -350,67 +353,61 @@ class DualManipPolicyClient:
                     f"{self.__params['init_timeout_s']}s, "
                     f"devices_ready={self.__devices_ready()}, "
                     f"keyboard_ready={self.__keyboard_seen}")
-                self.request_exit(reason=self.__REASON_INIT_TIMEOUT)
+                self.request_exit()
 
             return
 
         # prompt once
-        if not self.__ready_prompted:
-            self.__ready_prompted = True
+        if not self.__flags["ready_prompted"]:
+            self.__flags["ready_prompted"] = True
             self.__logger.logi(
                 f"sources ready, press "
-                f"{self.__keys['return_stable']} to accept the robot")
+                f"{self.__keyboard_keys['return_stable']} to accept the robot")
 
         # execute the deferred request
-        if self.__return_stable_requested:
-            self.__return_stable_requested = False
-            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
+        if self.__flags["return_stable_requested"]:
+            self.__flags["return_stable_requested"] = False
+            self.__transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logi(
                 f"robot accepted: "
-                f"key {self.__keys['return_stable']} went down")
+                f"key {self.__keyboard_keys['return_stable']} went down")
 
     def __return_to_stable_behavior(self) -> None:
         """Ramp every arm to its stable pose and wait for the arrival."""
-        self.__note_state_entry()
-
         arrived = self.__robot.move_to_stable(
             duration_ns=self.__stable_duration_ns,
             arrive_threshold=self.__arrive_threshold,
         )
 
         if arrived or self.__elapsed_ns() >= self.__stable_duration_ns:
-            self.__state_machine.transition_to(self.__STATE_WAITING)
+            self.__transition_to(self.__STATE_WAITING)
 
     def __waiting_behavior(self) -> None:
         """Hold the stable pose until the operator starts the task."""
-        self.__note_state_entry()
-
         self.__robot.hold_position()
 
-        if self.__key_events.get("start"):
+        if self.__keyboard_events.get("start"):
             self.__begin_recording()
-            self.__state_machine.transition_to(self.__STATE_RUNNING)
+            self.__transition_to(self.__STATE_RUNNING)
 
             self.__logger.logi(
                 f"task started: "
-                f"key {self.__keys['start']} went down")
+                f"key {self.__keyboard_keys['start']} went down")
 
     def __running_behavior(self) -> None:
         """Drain chunks, check safety, and dispatch targets to the robot."""
-        self.__note_state_entry()
-
         # drain queued action chunks to the action process
         self.__drain_chunks()
 
         # check return_stable key: operator ends the task
-        if self.__key_events.get("return_stable"):
+        if self.__keyboard_events.get("return_stable"):
             self.__clear_episode()
-            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
+            self.__transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logi(
                 f"back to stable: "
-                f"key {self.__keys['return_stable']} went down")
+                f"key {self.__keyboard_keys['return_stable']} went down")
             return
 
         # check device staleness: a source stopped delivering
@@ -419,8 +416,8 @@ class DualManipPolicyClient:
         stale_name, stale_age_ns = self.__stale_source(now_ns=now_ns)
 
         if stale_age_ns > source_limit_ns:
-            if not self.__stale_source_warned:
-                self.__stale_source_warned = True
+            if not self.__flags["stale_source_warned"]:
+                self.__flags["stale_source_warned"] = True
                 self.__logger.logw(
                     f"Timestamp expired : {stale_name} has no sample for "
                     f"{stale_age_ns / self.__NS_PER_MS:.1f}ms, limit "
@@ -430,7 +427,7 @@ class DualManipPolicyClient:
             # self.__state_machine.transition_to(STATE_RETURN_TO_STABLE)
             return
 
-        self.__stale_source_warned = False
+        self.__flags["stale_source_warned"] = False
 
         # get target and dispatch
         action_process = self.__action_process
@@ -457,7 +454,7 @@ class DualManipPolicyClient:
         if (self.__episode_ns > 0
                 and self.__elapsed_ns() >= self.__episode_ns):
             self.__clear_episode()
-            self.__state_machine.transition_to(self.__STATE_RETURN_TO_STABLE)
+            self.__transition_to(self.__STATE_RETURN_TO_STABLE)
 
             self.__logger.logw(
                 f"back to stable: "
@@ -465,7 +462,6 @@ class DualManipPolicyClient:
 
     def __exit_behavior(self) -> None:
         """Release every resource once the terminal state is entered."""
-        self.__note_state_entry()
         self.__clear_episode()
         self.shutdown()
 
@@ -478,7 +474,7 @@ class DualManipPolicyClient:
             self.__observation.reset()
 
         with self.__state_lock:
-            self.__stale_source_warned = False
+            self.__flags["stale_source_warned"] = False
 
         self.__last_target = None
         self.__policy_middleware.clear_chunk()
@@ -651,24 +647,6 @@ class DualManipPolicyClient:
         self.__logger.logi(
             f"csv recorder stopped: {recorder.segment_directory} {counts}")
 
-    def __note_state_entry(self) -> None:
-        """Record the instant the current state was entered.
-
-        The state machine runs the task of a new state inside the same step
-        that migrates, so without this check the first task call would
-        measure the elapsed time of the state it came from.
-        """
-        state = self.__state_machine.state
-
-        with self.__state_lock:
-            if state == self.__last_state:
-                return
-
-            self.__last_state = state
-            self.__state_since_ns = self.__current_timestamp
-
-        self.__logger.logi(f"entering state {state}")
-
     def __elapsed_ns(self) -> int:
         """Return how long the current state has been running.
 
@@ -707,13 +685,13 @@ class DualManipPolicyClient:
             self.__current_timestamp = now_ns
 
         if self.__rate_due("keyboard"):
-            self.__read_keys()
+            self.__read_keyboard()
 
-        if self.__key_events.get("exit"):
+        if self.__keyboard_events.get("exit"):
             self.__logger.logi(
                 f"stop and exit: "
-                f"key {self.__keys['exit']} went down")
-            self.request_exit(reason=self.__REASON_KEYBOARD_EXIT)
+                f"key {self.__keyboard_keys['exit']} went down")
+            self.request_exit()
 
         with self.__obs_lock:
             self.__current_obs = self.__robot.read_obs()
@@ -757,7 +735,7 @@ class DualManipPolicyClient:
             if sample is not None:
                 recorder.write_arm_state(name=name, observation=sample)
 
-    def __read_keys(self) -> None:
+    def __read_keyboard(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.
 
         A key fires only when it went down since the last message, so holding
@@ -765,21 +743,22 @@ class DualManipPolicyClient:
         """
         keyboard = self.__ros_interface.get_keyboard_state(latest=True)
 
-        with self.__key_lock:
-            self.__key_events = {role: False for role in self.__KEY_ROLES}
+        self.__keyboard_events = {
+            role: False for role in self.__KEYBOARD_ROLES
+        }
 
-            if keyboard is None:
-                return
+        if keyboard is None:
+            return
 
-            self.__keyboard_seen = True
+        self.__keyboard_seen = True
 
-            for role, field in self.__keys.items():
-                pressed = bool(getattr(keyboard, field, False))
-                self.__key_events[role] = (
-                    pressed
-                    and not self.__key_state.get(field, False)
-                )
-                self.__key_state[field] = pressed
+        for role, field in self.__keyboard_keys.items():
+            pressed = bool(getattr(keyboard, field, False))
+            self.__keyboard_events[role] = (
+                pressed
+                and not self.__keyboard_state.get(field, False)
+            )
+            self.__keyboard_state[field] = pressed
 
 
 def main() -> int:

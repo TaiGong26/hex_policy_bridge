@@ -6,7 +6,6 @@ dual_manip_policy_client:
     # Control loop rate [Hz] — paces the seven step loop.
     rate_ros: 1000.0
 
-    # Observation publish rate [Hz] — decimated by a counter, not by time.
     # Observation publish rate, Hz, decimated from rate_ros.
     rate_obs_pub: 33.0
 
@@ -34,8 +33,8 @@ dual_manip_policy_client:
 
     # Age above which an observation source counts as stale [ms].
     data_freshness_ms: 40.0
-    camera_skew_ms: 40.0
-    anchor_tolerance_ms: 40.0
+    camera_sync_tolerance_ms: 40.0
+    state_match_tolerance: 40.0
 
     # Policy link keys.
     observation_topic: policy/dual/observation

@@ -30,9 +30,9 @@ class ActionProcessParam:
         arm_names (tuple[str, ...]): Arm names of the topology.
         now_fn (Callable[[], int]): Clock injected by the node, returning the
             current time in nanoseconds.
-        anchor_tolerance_ns (int): Largest distance in nanoseconds between a
-            chunk stamp and the observation used as its reference; beyond it
-            the chunk has no usable reference.
+        state_match_tolerance_ns (int): Largest distance in nanoseconds
+            between a chunk stamp and the observation used as its
+            reference; beyond it the chunk has no usable reference.
         anchor_capacity (int): How many observations are kept; the oldest
             one is dropped first.
         logger (Any | None): Logger used for drop lines.
@@ -40,7 +40,7 @@ class ActionProcessParam:
 
     arm_names: tuple[str, ...]
     now_fn: Callable[[], int]
-    anchor_tolerance_ns: int
+    state_match_tolerance_ns: int
     anchor_capacity: int = DEFAULT_ANCHOR_CAPACITY
     logger: Any | None = None
 
@@ -50,10 +50,10 @@ class ActionProcessParam:
         Raises:
             ValueError: If the tolerance or the capacity is not positive.
         """
-        if self.anchor_tolerance_ns <= 0:
+        if self.state_match_tolerance_ns <= 0:
             raise ValueError(
-                "anchor_tolerance_ns must be positive, "
-                f"got {self.anchor_tolerance_ns}")
+                "state_match_tolerance_ns must be positive, "
+                f"got {self.state_match_tolerance_ns}")
         if self.anchor_capacity <= 0:
             raise ValueError(
                 "anchor_capacity must be positive, "
@@ -79,7 +79,7 @@ class ActionProcessBase(ABC):
         self._arm_names = tuple(params.arm_names)
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
-        self.__anchor_tolerance_ns = int(params.anchor_tolerance_ns)
+        self.__state_match_tolerance_ns = int(params.state_match_tolerance_ns)
         # Stamps with their values, oldest first, bounded by the capacity:
         # the search bisects them, so the order has to hold.
         self.__anchors: deque[tuple[int, dict]] = deque(
@@ -158,7 +158,7 @@ class ActionProcessBase(ABC):
             dict | None: ``arm`` mapping of device name to the value of the
             requested mode, ``grip`` mapping of device name to the gripper
             position, ``None`` when the history is empty or nothing lies
-            within ``anchor_tolerance_ns`` of ``header_ns``.
+            within ``state_match_tolerance_ns`` of ``header_ns``.
         """
         if not self.__anchors:
             self._logger.logw(
@@ -174,8 +174,8 @@ class ActionProcessBase(ABC):
 
         stamp_ns, values = self.__anchors[index]
         
-        if abs(stamp_ns - header_ns) > self.__anchor_tolerance_ns:
-            limit_ms = self.__anchor_tolerance_ns / 1e6
+        if abs(stamp_ns - header_ns) > self.__state_match_tolerance_ns:
+            limit_ms = self.__state_match_tolerance_ns / 1e6
             self._logger.logw(
                 "[chunk.anchor/missing] action chunk dropped: no observation "
                 f"within {limit_ms:.1f}ms of header_ns={header_ns}, "

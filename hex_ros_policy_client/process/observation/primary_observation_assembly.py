@@ -24,27 +24,29 @@ class PrimaryAssemblyParam(ObservationFrameAssemblyParam):
     Attributes:
         primary_camera (str): Camera name whose stamp becomes the frame
             instant; it has to be one of the declared cameras.
-        camera_skew_ns (int): Largest distance in nanoseconds between another
-            camera stamp and the primary one; beyond it the frame is
-            refused, because the pictures would not describe one instant.
+        camera_sync_tolerance_ns (int): Largest distance in nanoseconds
+            between another camera stamp and the primary one; beyond it the
+            frame is refused, because the pictures would not describe one
+            instant.
     """
 
     primary_camera: str = ""
-    camera_skew_ns: int = 50 * NS_PER_MS
+    camera_sync_tolerance_ns: int = 50 * NS_PER_MS
 
     def __post_init__(self) -> None:
-        """Reject a missing primary camera or a bad skew limit.
+        """Reject a missing primary camera or a bad sync tolerance.
 
         Raises:
-            ValueError: If the primary camera name is empty or the skew
-                limit is not positive.
+            ValueError: If the primary camera name is empty or the sync
+                tolerance is not positive.
         """
         super().__post_init__()
         if not self.primary_camera:
             raise ValueError("primary_camera must be a camera name")
-        if self.camera_skew_ns <= 0:
+        if self.camera_sync_tolerance_ns <= 0:
             raise ValueError(
-                f"camera_skew_ns must be positive, got {self.camera_skew_ns}")
+                "camera_sync_tolerance_ns must be positive, "
+                f"got {self.camera_sync_tolerance_ns}")
 
 
 class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
@@ -52,12 +54,12 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
 
     The primary picture is used as it is, so its stamp is the instant of the
     frame and no clock is read. Every other picture has to sit within
-    ``camera_skew_ns`` of it, and the arm positions and the end effector are
-    blended from the kept observations.
+    ``camera_sync_tolerance_ns`` of it, and the arm positions and the end
+    effector are blended from the kept observations.
     """
 
     def __init__(self, params: PrimaryAssemblyParam) -> None:
-        """Store the primary camera and the camera skew limit.
+        """Store the primary camera and the camera sync tolerance.
 
         Args:
             params (PrimaryAssemblyParam): Parameters of the assembler,
@@ -65,7 +67,7 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
         """
         super().__init__(params=params)
         self.__primary_camera = params.primary_camera
-        self.__camera_skew_ns = int(params.camera_skew_ns)
+        self.__camera_sync_tolerance_ns = int(params.camera_sync_tolerance_ns)
 
     def get_obs(self) -> DeviceObservationFrame | None:
         """Assemble the frame of the primary camera instant.
@@ -100,14 +102,15 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
                     f"camera {device_name} has no sample")
                 return None
             
-            skew_ns = abs(camera_sample.rgb.ts_ns - target_ns)
-            if skew_ns > self.__camera_skew_ns:
+            sync_error_ns = abs(camera_sample.rgb.ts_ns - target_ns)
+            if sync_error_ns > self.__camera_sync_tolerance_ns:
                 self._logger.logw(
-                    f"[obs.assemble/camera_skew] whole frame dropped: "
+                    f"[obs.assemble/camera_sync] whole frame dropped: "
                     f"camera {device_name} is "
-                    f"{skew_ns / NS_PER_MS:.1f}ms from "
+                    f"{sync_error_ns / NS_PER_MS:.1f}ms from "
                     f"primary {self.__primary_camera}, "
-                    f"limit {self.__camera_skew_ns / NS_PER_MS:.1f}ms")
+                    f"limit "
+                    f"{self.__camera_sync_tolerance_ns / NS_PER_MS:.1f}ms")
                 return None
         
         return self._blend_frame_at(target_ns=target_ns)
