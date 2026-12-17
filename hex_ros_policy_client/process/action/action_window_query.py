@@ -303,6 +303,8 @@ class ActionWindowQuery(ActionProcessBase):
         """
         matrices: dict[str, dict[str, np.ndarray]] = {}
         for group in _GROUPS:
+            if group not in chunk:
+                raise ValueError(f"missing group {group!r}")
             devices = chunk[group]
             if not isinstance(devices, dict):
                 raise ValueError(f"{group} is not a mapping")
