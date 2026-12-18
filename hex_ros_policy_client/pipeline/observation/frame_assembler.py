@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 from abc import ABC, abstractmethod
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -17,87 +17,153 @@ import numpy as np
 from ...struct.device_struct import (
     ArmObservation,
     ArmState,
+    CameraObservation,
     DeviceObservationFrame,
     GripState,
 )
 from ...struct.geom_struct import Pose, Quaternion, Vector3
-from ...utils import linear_interpolate, pose_interpolate
+from ...utils import linear_interpolate, pose_interpolate, time_util
 
 
 @dataclass(frozen=True)
-class FrameAssemblerParam:
+class BaseAssemblerParam:
     """Parameters shared by every observation frame assembler.
 
     Attributes:
         now_fn (Callable[[], int]): Clock injected by the node, returning the
             current time in nanoseconds.
-        queue_capacity (int): How many pushed observations are kept for the
-            interpolation; the oldest one leaves first, and two are needed to
-            bracket one instant.
+        queue_capacity (int): How many samples each device queue keeps;
+            the oldest one leaves first, and an arm needs two to bracket
+            one instant.
+        camera_sync_tolerance_ns (int): Largest distance in nanoseconds
+            between a camera stamp and the frame instant; beyond it the
+            frame is refused.
         logger (Any | None): Logger that receives the refusal lines.
     """
 
     now_fn: Callable[[], int]
     queue_capacity: int = 50
+    camera_sync_tolerance_ns: int = 50 * time_util.NS_PER_MS
     logger: Any | None = None
 
     def __post_init__(self) -> None:
-        """Reject a history that cannot hold a pair of observations.
+        """Reject a queue or a tolerance that cannot describe a frame.
 
         Raises:
-            ValueError: If the capacity is smaller than two.
+            ValueError: If the capacity is smaller than two, or if the
+                camera sync tolerance is not positive.
         """
         if self.queue_capacity < 2:
             raise ValueError(
                 "queue_capacity must be at least 2, "
                 f"got {self.queue_capacity}")
+        if self.camera_sync_tolerance_ns <= 0:
+            raise ValueError(
+                "camera_sync_tolerance_ns must be positive, "
+                f"got {self.camera_sync_tolerance_ns}")
 
 
-class FrameAssembler(ABC):
-    """Assemble a single observation frame from the kept history.
+class BaseAssembler(ABC):
+    """Assemble a single observation frame from per-device queues.
 
     A frame is one stamp plus one sample of every declared device at that
-    instant. Inputs are deep copied on entry and outputs on exit, so neither
-    the device that produced one nor the caller that received a frame can
-    change the kept history.
+    instant. Camera frames and arm states are queued separately. Inputs are
+    deep copied on entry and outputs on exit, so neither the device that
+    produced one nor the caller that received a frame can change the kept
+    samples.
 
-    ``Robot.read_obs()`` supplies camera and arm samples only; it has no
-    top-level ``stamp_ns``. Each arm is timed by its own
-    ``ArmObservation.stamp_ns``. The assembled frame is the first place a
-    top-level ``stamp_ns`` appears, and it equals the target instant chosen
-    by the subclass.
+    Each arm is timed by its own ``ArmObservation.stamp_ns``. The assembled
+    frame is the first place a top-level ``stamp_ns`` appears, and it equals
+    the target instant chosen by the subclass.
     """
 
-    def __init__(self, params: FrameAssemblerParam) -> None:
-        """Initialize the history buffer and the injected clock.
+    def __init__(self, params: BaseAssemblerParam) -> None:
+        """Initialize the device queues and the injected clock.
 
         Args:
-            params (FrameAssemblerParam): Parameters of the
+            params (BaseAssemblerParam): Parameters of the
                 assembler, already checked when the parameter object was
                 built.
         """
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
         self.__capacity = int(params.queue_capacity)
-        self.__history: list[dict] = []
+        self._camera_queue: dict[str, list[CameraObservation]] = {}
+        self._camera_stamps: dict[str, list[int]] = {}
+        self._arm_queue: dict[str, list[ArmObservation]] = {}
+        self._arm_stamps: dict[str, list[int]] = {}
 
-    def push_obs(self, observation: dict) -> None:
-        """Deep copy and append one ``Robot.read_obs()`` snapshot.
+    def push_camera(
+            self,
+            cameras: dict[str, CameraObservation | None],
+    ) -> None:
+        """Insert one frame for each camera that has one.
 
-        Arrival order is kept; there is no top-level stamp to sort on. When
-        the capacity is exceeded the oldest entry is dropped.
+        A ``None`` sample is skipped. Each camera queue stays strictly
+        increasing by ``rgb.ts_ns``; an equal stamp replaces the kept frame,
+        and a late stamp is inserted at the position found by binary search.
+        The oldest frame leaves when the queue is full.
 
         Args:
-            observation (dict): Output of ``Robot.read_obs()``, grouped under
-                ``camera`` and ``arm`` and keyed by device name.
+            cameras (dict[str, CameraObservation | None]): Camera name to
+                its newest frame.
         """
-        self.__history.append(copy.deepcopy(observation))
-        if len(self.__history) > self.__capacity:
-            self.__history = self.__history[-self.__capacity:]
+        for name, sample in cameras.items():
+            if sample is None:
+                continue
+            sample = copy.deepcopy(sample)
+            queue = self._camera_queue.setdefault(name, [])
+            stamps = self._camera_stamps.setdefault(name, [])
+            stamp_ns = int(sample.rgb.ts_ns)
+            index = bisect_left(stamps, stamp_ns)
+            if index < len(stamps) and stamps[index] == stamp_ns:
+                queue[index] = sample
+                continue
+            queue.insert(index, sample)
+            stamps.insert(index, stamp_ns)
+            if len(queue) > self.__capacity:
+                del queue[:-self.__capacity]
+                del stamps[:-self.__capacity]
+
+    def push_arm(
+            self,
+            arms: dict[str, ArmObservation | None],
+    ) -> None:
+        """Insert one state for each arm that has one.
+
+        A ``None`` sample or a sample without a stamp is skipped. Each arm
+        queue stays strictly increasing by ``stamp_ns``; an equal stamp
+        replaces the kept sample, and a late stamp is inserted at the
+        position found by binary search. The oldest state leaves when the
+        queue is full.
+
+        Args:
+            arms (dict[str, ArmObservation | None]): Arm name to its newest
+                state.
+        """
+        for name, sample in arms.items():
+            if sample is None or sample.stamp_ns is None:
+                continue
+            sample = copy.deepcopy(sample)
+            queue = self._arm_queue.setdefault(name, [])
+            stamps = self._arm_stamps.setdefault(name, [])
+            stamp_ns = int(sample.stamp_ns)
+            index = bisect_left(stamps, stamp_ns)
+            if index < len(stamps) and stamps[index] == stamp_ns:
+                queue[index] = sample
+                continue
+            queue.insert(index, sample)
+            stamps.insert(index, stamp_ns)
+            if len(queue) > self.__capacity:
+                del queue[:-self.__capacity]
+                del stamps[:-self.__capacity]
 
     def reset(self) -> None:
-        """Purge the observation history."""
-        self.__history = []
+        """Purge the camera queues and the arm queues."""
+        self._camera_queue = {}
+        self._camera_stamps = {}
+        self._arm_queue = {}
+        self._arm_stamps = {}
 
     @abstractmethod
     def get_obs(self) -> DeviceObservationFrame | None:
@@ -108,106 +174,93 @@ class FrameAssembler(ABC):
             ``None`` when the frame is refused.
         """
 
-    def _latest_observation(self) -> dict | None:
-        """Return the newest observation in the buffer.
-
-        Returns:
-            dict | None: Newest kept observation, or ``None`` when the
-            history is empty.
-        """
-        return self.__history[-1] if self.__history else None
-
-    def _assemble_frame_at(
+    def _bracket_indexes(
             self,
+            stamps: list[int],
             target_ns: int,
-    ) -> DeviceObservationFrame | None:
-        """Assemble a device observation frame at a given instant.
+    ) -> tuple[int | None, int | None] | None:
+        """Return the indexes that bracket one instant in a stamp list.
 
-        Cameras are taken from the newest kept observation without
-        interpolation. Each arm is placed by finding the bracketing pair of
-        that arm's own samples in history and interpolating between them.
+        The list is kept strictly increasing on insertion, so this is a
+        binary search and does not scan the samples.
 
         Args:
-            target_ns (int): Target instant, in nanoseconds, at which every
-                device must be sampled.
+            stamps (list[int]): Strictly increasing stamps, in nanoseconds.
+            target_ns (int): Instant to bracket, in nanoseconds.
 
         Returns:
-            DeviceObservationFrame | None: Frame containing the aligned
-            camera and arm samples, or ``None`` when the observation history
-            is empty or an arm has no usable sample around ``target_ns``.
+            tuple | None: Left and right indexes. The left sample is stamped
+            at or before ``target_ns`` and the right one after it. Either
+            index may be ``None`` when the instant falls outside the kept
+            stamps. ``None`` when the list is empty.
         """
-        latest_observation = self._latest_observation()
-        if latest_observation is None:
-            return None
-
-        assembled = DeviceObservationFrame(
-            stamp_ns=target_ns,
-            camera=copy.deepcopy(latest_observation["camera"]),
-            arm={},
-        )
-
-        for device_name, arm_sample in latest_observation["arm"].items():
-            if arm_sample is None or arm_sample.arm_state is None:
-                self._logger.logw(
-                    f"[obs.assemble/source_missing] whole frame dropped: "
-                    f"arm {device_name} has no sample")
-                return None
-            pair = self.__find_nearest_pair(
-                device_name=device_name,
-                target_ns=target_ns,
-            )
-            if pair is None:
-                self._logger.logw(
-                    f"[obs.assemble/source_missing] whole frame dropped: "
-                    f"arm {device_name} has no sample in history")
-                return None
-            assembled["arm"][device_name] = self.__interpolate_arm(
-                pair=pair,
-                target_ns=target_ns,
-            )
-
-        return assembled
-
-    def __find_nearest_pair(
-            self,
-            device_name: str,
-            target_ns: int,
-    ) -> tuple[ArmObservation | None, ArmObservation | None] | None:
-        """Find the samples of one arm nearest to the target instant.
-
-        Builds a monotonic stamp sequence from that arm's
-        ``ArmObservation.stamp_ns`` across the history and bisects it. A
-        non-monotonic entry is skipped.
-
-        Args:
-            device_name (str): Arm name of the topology.
-            target_ns (int): Instant the frame describes, in nanoseconds.
-
-        Returns:
-            tuple | None: Left and right ``ArmObservation`` of that arm; the
-            left one is stamped at or before ``target_ns`` and the right one
-            after it. Either side may be ``None`` when the instant falls
-            outside the range of the kept stamps. ``None`` when no sample of
-            the arm exists in the history at all.
-        """
-        stamps: list[int] = []
-        samples: list[ArmObservation] = []
-        last_ns = -1
-        for kept_observation in self.__history:
-            arm_sample = kept_observation["arm"].get(device_name)
-            if arm_sample is None or arm_sample.stamp_ns is None:
-                continue
-            if arm_sample.stamp_ns <= last_ns:
-                continue
-            stamps.append(arm_sample.stamp_ns)
-            samples.append(arm_sample)
-            last_ns = arm_sample.stamp_ns
-        if not samples:
+        if not stamps:
             return None
         index = bisect_right(stamps, target_ns)
-        left = samples[index - 1] if index > 0 else None
-        right = samples[index] if index < len(samples) else None
-        return left, right
+        left_idx = index - 1 if index > 0 else None
+        right_idx = index if index < len(stamps) else None
+        return left_idx, right_idx
+
+    def _camera_at(
+            self,
+            name: str,
+            target_ns: int,
+    ) -> CameraObservation | None:
+        """Return the kept camera frame nearest to an instant.
+
+        Args:
+            name (str): Camera name.
+            target_ns (int): Instant the frame should describe, in
+                nanoseconds.
+
+        Returns:
+            CameraObservation | None: An independent copy of the nearest
+            kept frame, or ``None`` when that camera has no kept frame.
+        """
+        pair = self._bracket_indexes(
+            stamps=self._camera_stamps.get(name, []),
+            target_ns=target_ns,
+        )
+        if pair is None:
+            return None
+        left_idx, right_idx = pair
+        index = left_idx if left_idx is not None else right_idx
+        if index is None:
+            return None
+        
+        return copy.deepcopy(self._camera_queue[name][index])
+
+    def _arm_at(
+            self,
+            name: str,
+            target_ns: int,
+    ) -> ArmObservation | None:
+        """Place one arm at an instant from its own queue.
+
+        Args:
+            name (str): Arm name.
+            target_ns (int): Instant the sample should describe, in
+                nanoseconds.
+
+        Returns:
+            ArmObservation | None: Interpolated sample, or ``None`` when
+            that arm has no kept state.
+        """
+        pair = self._bracket_indexes(
+            stamps=self._arm_stamps.get(name, []),
+            target_ns=target_ns,
+        )
+        if pair is None:
+            return None
+        left_idx, right_idx = pair
+        queue = self._arm_queue[name]
+        return self.__interpolate_arm(
+            pair=(
+                queue[left_idx] if left_idx is not None else None,
+                queue[right_idx] if right_idx is not None else None,
+            ),
+            target_ns=target_ns,
+        )
 
     def __interpolate_arm(
             self,

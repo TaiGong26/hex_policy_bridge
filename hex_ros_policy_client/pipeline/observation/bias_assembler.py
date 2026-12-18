@@ -6,52 +6,37 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 
 from ...struct.device_struct import DeviceObservationFrame
 from .frame_assembler import (
-    FrameAssembler,
-    FrameAssemblerParam,
+    BaseAssembler,
+    BaseAssemblerParam,
 )
 
 from ...utils import time_util
 
 
 @dataclass(frozen=True)
-class BiasAssemblerParam(FrameAssemblerParam):
+class BiasAssemblerParam(BaseAssemblerParam):
     """Parameters of the assembler that follows the biased clock.
 
     Attributes:
         bias_ns (int): Offset added to the clock to choose the frame instant,
             in nanoseconds; zero asks for the current instant, a negative
             one asks for an instant the samples already cover.
-        camera_tolerance_ns (int): Largest distance in nanoseconds between a
-            camera stamp and the frame instant; beyond it the frame is
-            refused, because the picture would not describe that instant.
     """
 
     bias_ns: int = 0
-    camera_tolerance_ns: int = 50 * time_util.NS_PER_MS
-
-    def __post_init__(self) -> None:
-        """Reject a camera tolerance that cannot describe a frame.
-
-        Raises:
-            ValueError: If the camera tolerance is not positive.
-        """
-        super().__post_init__()
-        if self.camera_tolerance_ns <= 0:
-            raise ValueError(
-                "camera_tolerance_ns must be positive, "
-                f"got {self.camera_tolerance_ns}")
 
 
-class BiasAssembler(FrameAssembler):
+class BiasAssembler(BaseAssembler):
     """Place every device at the instant the clock reports plus a bias.
 
     The instant comes from the injected clock, so it does not depend on when
     the observations arrived. A picture cannot be blended, so each one has to
-    sit within ``camera_tolerance_ns`` of that instant; the arm positions and
+    sit within ``camera_sync_tolerance_ns`` of that instant; the arm positions and
     the end effector are blended from the kept observations.
     """
 
@@ -64,40 +49,68 @@ class BiasAssembler(FrameAssembler):
         """
         super().__init__(params=params)
         self.__bias_ns = int(params.bias_ns)
-        self.__camera_tolerance_ns = int(params.camera_tolerance_ns)
+        self.__camera_sync_tolerance_ns = int(params.camera_sync_tolerance_ns)
 
     def get_obs(self) -> DeviceObservationFrame | None:
         """Assemble the frame based on the current clock plus a bias.
 
-        Uses ``now + bias_ns`` as the frame instant, refuses the frame when
-        any camera is missing or sits further than ``camera_tolerance_ns``
-        from that instant, and delegates the arm interpolation to the base
-        assembler.
+        Uses ``now + bias_ns`` as the frame instant. Every camera is taken
+        from the sample that brackets that instant, and must sit within
+        ``camera_sync_tolerance_ns`` of it. Arm states are interpolated from
+        their own queues.
 
         Returns:
             DeviceObservationFrame | None: Frame stamped at the biased
             instant, or ``None`` when the frame is refused.
         """
-        latest = self._latest_observation()
-        if latest is None:
+        if not self._camera_queue and not self._arm_queue:
             return None
 
         target_ns = self._now_ns_fn() + self.__bias_ns
-
-        # validate all cameras against the biased target time
-        for name, sample in latest["camera"].items():
+        
+        ## camera 
+        cameras = {}
+        for name in self._camera_queue:
+            sample = self._camera_at(name=name, target_ns=target_ns)
             if sample is None:
                 self._logger.logw(
                     f"[obs.assemble/source_missing] camera {name} missing")
                 return None
-
+            
             distance = abs(sample.rgb.ts_ns - target_ns)
-            if distance > self.__camera_tolerance_ns:
-                limit_ms = time_util.ns_to_ms(self.__camera_tolerance_ns)
+            if distance > self.__camera_sync_tolerance_ns:
+                limit_ms = time_util.ns_to_ms(self.__camera_sync_tolerance_ns)
                 error_ms = time_util.ns_to_ms(distance)
                 self._logger.logw(
                     f"[obs.assemble/camera_stale] camera {name} distance "
                     f"{error_ms:.1f}ms > {limit_ms:.1f}ms")
                 return None
+            
+            cameras[name] = copy.deepcopy(sample)
 
-        return self._assemble_frame_at(target_ns=target_ns)
+    
+        ## arms 
+        arms = {}
+        for name, queue in self._arm_queue.items():
+            
+            if not queue or queue[-1].arm_state is None:
+                self._logger.logw(
+                    f"[obs.assemble/source_missing] whole frame dropped: "
+                    f"arm {name} has no sample")
+                return None
+            
+            placed = self._arm_at(name=name, target_ns=target_ns)
+            
+            if placed is None:
+                self._logger.logw(
+                    f"[obs.assemble/source_missing] whole frame dropped: "
+                    f"arm {name} has no sample in history")
+                return None
+            
+            arms[name] = placed
+
+        return DeviceObservationFrame(
+            stamp_ns=target_ns,
+            camera=cameras,
+            arm=arms,
+        )
