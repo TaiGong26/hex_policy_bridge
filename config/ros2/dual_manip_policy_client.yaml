@@ -1,7 +1,7 @@
 # Scalar parameters of the dual manip policy client node.
 # Every entry is declared and read at start up; a missing entry stops the node.
 # Device topics and per device settings live in dual_manip_devices.yaml.
-dual_manip_policy_client:
+/**/dual_manip_policy_client:
   ros__parameters:
     # Control loop rate [Hz] — paces the seven step loop.
     rate_ros: 1000.0

@@ -43,7 +43,7 @@ class BaseAssemblerParam:
 
     now_fn: Callable[[], int]
     queue_capacity: int = 50
-    camera_sync_tolerance_ns: int = 50 * time_util.NS_PER_MS
+    camera_sync_tolerance_ns: int = 33 * time_util.NS_PER_MS
     logger: Any | None = None
 
     def __post_init__(self) -> None:
@@ -164,6 +164,38 @@ class BaseAssembler(ABC):
         self._camera_stamps = {}
         self._arm_queue = {}
         self._arm_stamps = {}
+
+    def arrived_names(self) -> set[str]:
+        """Return the devices that have at least one kept sample.
+
+        Returns:
+            set[str]: Camera and arm names whose queues are not empty.
+        """
+        return {
+            name
+            for queues in (self._camera_queue, self._arm_queue)
+            for name, queue in queues.items()
+            if queue
+        }
+
+    def sample_ages(self, now_ns: int) -> dict[str, int]:
+        """Return the age of the newest sample of every queued device.
+
+        Args:
+            now_ns (int): Time of this query, in nanoseconds.
+
+        Returns:
+            dict[str, int]: Device name to the age of its newest sample, in
+            nanoseconds. A device whose newest sample has no stamp is absent.
+        """
+        ages = {}
+        for name, queue in self._camera_queue.items():
+            if queue:
+                ages[name] = now_ns - int(queue[-1].rgb.ts_ns)
+        for name, queue in self._arm_queue.items():
+            if queue and queue[-1].stamp_ns is not None:
+                ages[name] = now_ns - int(queue[-1].stamp_ns)
+        return ages
 
     @abstractmethod
     def get_obs(self) -> DeviceObservationFrame | None:

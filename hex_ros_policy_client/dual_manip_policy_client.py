@@ -15,6 +15,7 @@ from .pipeline.action.action_window import (
     ActionWindow,
     ActionWindowParam,
 )
+from .pipeline.observation.frame_assembler import BaseAssembler
 from .pipeline.observation.primary_assembler import (
     PrimaryAssemblerParam,
     PrimaryAssembler,
@@ -93,13 +94,9 @@ class DualManipPolicyClient:
             now_fn=self.get_now_timestamp,
         )
 
-        self.__observation: PrimaryAssembler | None = None
+        self.__observation: BaseAssembler | None = None
         self.__action_window: ActionWindow | None = None
         self.__recorder: CsvRecorder | None = None
-
-        # current device samples, protected by __obs_lock
-        self.__current_obs: dict = {"camera": {}, "arm": {}}
-        self.__obs_lock = threading.Lock()
 
         # keyboard events of this tick
         self.__keyboard_events: dict[str, bool] = {
@@ -361,13 +358,17 @@ class DualManipPolicyClient:
 
         
         #### read device samples
-        obs = self.__robot.read_obs()
-        with self.__obs_lock:
-            self.__current_obs = obs
+        arms = self.__robot.get_arm_state()
+        observation = self.__observation
+        if observation is not None:
+            observation.push_arm(arms=arms)
+            if self.__rate_due("rtc"):
+                observation.push_camera(
+                    cameras=self.__robot.get_camera_frame())
 
         #### write csv
         if self.__rate_due("csv"):
-            self.__write_arm_state(obs=obs)
+            self.__write_arm_state(arms=arms)
         
         #### publish observation and inference state
         running = self.__state_machine.state == self.__STATE_RUNNING
@@ -554,16 +555,12 @@ class DualManipPolicyClient:
                 self.__write_action(chunk=chunk)
 
     def __publish_observation(self) -> None:
-        """Push the newest observation and publish the assembled frame."""
+        """Publish the assembled frame and hand it to the action window."""
         observation = self.__observation
         action_window = self.__action_window
         if observation is None or action_window is None:
             return
 
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        observation.push_obs(observation=current_obs)
         frame = observation.get_obs()
         if frame is None:
             self.__logger.logw(
@@ -591,24 +588,15 @@ class DualManipPolicyClient:
             tuple[str, int]: Device name and age in nanoseconds;
             ``("", 0)`` when nothing is known.
         """
-        worst_name = ""
-        worst_age_ns = 0
+        observation = self.__observation
+        if observation is None:
+            return "", 0
 
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        for samples in current_obs.values():
-            for name, sample in (samples or {}).items():
-                stamp_ns = self.__sample_stamp(sample=sample)
-                if stamp_ns is None:
-                    continue
-
-                age_ns = now_ns - stamp_ns
-                if age_ns > worst_age_ns:
-                    worst_name = name
-                    worst_age_ns = age_ns
-
-        return worst_name, worst_age_ns
+        ages = observation.sample_ages(now_ns=now_ns)
+        if not ages:
+            return "", 0
+        name, age_ns = max(ages.items(), key=lambda item: item[1])
+        return name, age_ns
 
     
     ##########################
@@ -669,17 +657,10 @@ class DualManipPolicyClient:
         declared.update(self.__robot.get_arm_name())
         declared.update(self.__robot.get_camera_name())
 
-        present = set()
-
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        for samples in current_obs.values():
-            for name, sample in (samples or {}).items():
-                if sample is not None:
-                    present.add(name)
-
-        return declared <= present
+        observation = self.__observation
+        if observation is None:
+            return False
+        return declared <= observation.arrived_names()
 
     def __read_keyboard(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.
@@ -757,16 +738,16 @@ class DualManipPolicyClient:
         if recorder is not None:
             recorder.write_action(chunk=chunk)
 
-    def __write_arm_state(self, obs: dict) -> None:
+    def __write_arm_state(self, arms: dict) -> None:
         """Record the arm samples of this tick when recording is on.
 
         Args:
-            obs (dict): Output of ``Robot.read_obs()`` of this tick.
+            arms (dict): Output of ``Robot.get_arm_state()`` of this tick.
         """
         recorder = self.__recorder
         if recorder is None:
             return
-        for name, sample in (obs.get("arm") or {}).items():
+        for name, sample in arms.items():
             if sample is not None:
                 recorder.write_arm_state(name=name, observation=sample)
 
