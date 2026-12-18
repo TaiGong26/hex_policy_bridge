@@ -15,7 +15,7 @@ from ...pipeline.observation.primary_assembler import (
     PrimaryAssemblerParam,
 )
 from ...utils import DataInterface, time_util
-from .dual_manip_policy_client import DualManipPolicyClient
+from .. import DualManipPolicyClient
 
 
 def main() -> int:
