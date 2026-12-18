@@ -11,7 +11,7 @@
 
     # Chunk clear rate, Hz; stale chunks are dropped at this rate while the
     # node is not running.
-    rate_rtc: 33.0
+    rate_rtc: 100.0
 
     # Keyboard read rate, Hz; decimated by a counter, not by time.
     rate_keyboard: 100.0
@@ -32,7 +32,7 @@
     max_episode_s: 0.0
 
     # Age above which an observation source counts as stale [ms].
-    max_sample_age_ms: 40.0
+    max_sample_age_ms: 100.0
     camera_sync_tolerance_ms: 40.0
     state_match_tolerance: 40.0
 
