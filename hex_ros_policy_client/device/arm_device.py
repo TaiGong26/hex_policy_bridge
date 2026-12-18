@@ -587,7 +587,6 @@ class HexArmDevice(RosDeviceBase):
         return pos_lim(
             target=blended,
             curr=measured_pos,
-            # threshold=err_limit,
             threshold=self.__params["arm"]["err_limit"],
         )
 
