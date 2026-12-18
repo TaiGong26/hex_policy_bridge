@@ -9,16 +9,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...struct.device_struct import DeviceObservationFrame
-from .observation_frame_assembly_base import (
-    ObservationFrameAssemblyBase,
-    ObservationFrameAssemblyParam,
+from .frame_assembler import (
+    FrameAssembler,
+    FrameAssemblerParam,
 )
 
 from ...utils import time_util
 
 
 @dataclass(frozen=True)
-class BiasAssemblyParam(ObservationFrameAssemblyParam):
+class BiasAssemblerParam(FrameAssemblerParam):
     """Parameters of the assembler that follows the biased clock.
 
     Attributes:
@@ -46,7 +46,7 @@ class BiasAssemblyParam(ObservationFrameAssemblyParam):
                 f"got {self.camera_tolerance_ns}")
 
 
-class BiasObservationAssembly(ObservationFrameAssemblyBase):
+class BiasAssembler(FrameAssembler):
     """Place every device at the instant the clock reports plus a bias.
 
     The instant comes from the injected clock, so it does not depend on when
@@ -55,11 +55,11 @@ class BiasObservationAssembly(ObservationFrameAssemblyBase):
     the end effector are blended from the kept observations.
     """
 
-    def __init__(self, params: BiasAssemblyParam) -> None:
+    def __init__(self, params: BiasAssemblerParam) -> None:
         """Store the bias and the camera tolerance.
 
         Args:
-            params (BiasAssemblyParam): Parameters of the assembler, already
+            params (BiasAssemblerParam): Parameters of the assembler, already
                 checked when the parameter object was built.
         """
         super().__init__(params=params)

@@ -27,8 +27,8 @@ DEFAULT_ANCHOR_CAPACITY = 100
 
 
 @dataclass(frozen=True)
-class ActionProcessParam:
-    """Parameters every action process takes.
+class ActionParam:
+    """Parameters every action pipeline takes.
 
     Attributes:
         arm_names (tuple[str, ...]): Arm names of the topology.
@@ -64,8 +64,8 @@ class ActionProcessParam:
                 f"got {self.anchor_capacity}")
 
 
-class ActionProcessBase(ABC):
-    """Base class of the action chunk processors.
+class ActionBase(ABC):
+    """Base class of the action pipelines.
 
     The node calls :meth:`push_chunk` when a chunk arrives, :meth:`push_obs`
     for every observation it publishes, :meth:`get_target` on every control
@@ -73,8 +73,8 @@ class ActionProcessBase(ABC):
     order between them is assumed.
     """
 
-    def __init__(self, params: ActionProcessParam) -> None:
-        """Initialize the process topology and reference buffer."""
+    def __init__(self, params: ActionParam) -> None:
+        """Initialize the arm names and the reference buffer."""
         self._arm_names = tuple(params.arm_names)
         self._now_ns_fn = params.now_fn
         self._logger = params.logger

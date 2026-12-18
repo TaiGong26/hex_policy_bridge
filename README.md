@@ -332,15 +332,15 @@ hex_ros_policy_client/
 │   │   ├── ros_device_base.py               # endpoint creation, stamp resolution
 │   │   ├── arm_device.py                    # arm and gripper endpoints
 │   │   └── camera_device.py                 # colour and depth endpoints
-│   ├── process/
+│   ├── pipeline/
 │   │   ├── action/
-│   │   │   ├── action_process_base.py       # interface of an action source
-│   │   │   ├── action_restore.py            # increments to absolute positions
-│   │   │   └── action_window_query.py       # window, blending, command build
+│   │   │   ├── action_base.py               # anchor store and action interface
+│   │   │   ├── action_resolver.py           # increments to absolute values
+│   │   │   └── action_window.py             # window, blending, command build
 │   │   └── observation/
-│   │       ├── observation_frame_assembly_base.py   # history, bracketing, blending
-│   │       ├── primary_observation_assembly.py      # frame at the primary camera
-│   │       └── bias_observation_assembly.py         # frame with a fixed bias
+│   │       ├── frame_assembler.py           # history, bracketing, blending
+│   │       ├── primary_assembler.py         # frame at the primary camera
+│   │       └── bias_assembler.py            # frame with a fixed bias
 │   ├── protocol/
 │   │   ├── policy_middleware.py             # Zenoh session, three keys, chunk queue
 │   │   └── proto_helper.py                  # frame build and decode
@@ -413,9 +413,9 @@ Set `HARNESS_VERBOSE=1` to print the output of the client process.
 |---|---|
 | Add or remove a device, change a topic, image size, `lim_*`, `grav` or `stable_position` | `config/ros2/dual_manip_devices.yaml` only |
 | Change a rate, a time limit, a threshold or a Zenoh key | `config/ros2/dual_manip_policy_client.yaml` only |
-| Support another action encoding | one entry in `ACTION_RESTORERS` (`process/action/action_restore.py`) |
-| Change how the window blends samples | `WindowQueryParam` fields and `action_window_query.py` |
-| Change how observations are assembled | `process/observation/observation_frame_assembly_base.py` |
+| Support another action encoding | one entry in `ACTION_RESOLVERS` (`pipeline/action/action_resolver.py`) |
+| Change how the window blends samples | `ActionWindowParam` fields and `pipeline/action/action_window.py` |
+| Change how observations are assembled | `pipeline/observation/frame_assembler.py` |
 | Change the wire format of a frame | `hex_util_zenoh.proto_util.policy_proto_schema` (shape) and `proto_helper.py` (build and decode) |
 | Change the carrier | `protocol/policy_middleware.py` only |
 | Support another control mode | one entry in `struct/cmd_struct.py` and one row in `device/arm_device.py` |

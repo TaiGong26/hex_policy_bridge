@@ -9,16 +9,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...struct.device_struct import DeviceObservationFrame
-from .observation_frame_assembly_base import (
-    ObservationFrameAssemblyBase,
-    ObservationFrameAssemblyParam,
+from .frame_assembler import (
+    FrameAssembler,
+    FrameAssemblerParam,
 )
 
 from ...utils import time_util
 
 
 @dataclass(frozen=True)
-class PrimaryAssemblyParam(ObservationFrameAssemblyParam):
+class PrimaryAssemblerParam(FrameAssemblerParam):
     """Parameters of the assembler that follows the primary camera.
 
     Attributes:
@@ -49,7 +49,7 @@ class PrimaryAssemblyParam(ObservationFrameAssemblyParam):
                 f"got {self.camera_sync_tolerance_ns}")
 
 
-class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
+class PrimaryAssembler(FrameAssembler):
     """Place every device at the instant the primary camera reports.
 
     The primary picture is used as it is, so its stamp is the instant of the
@@ -58,11 +58,11 @@ class PrimaryObservationAssembly(ObservationFrameAssemblyBase):
     effector are blended from the kept observations.
     """
 
-    def __init__(self, params: PrimaryAssemblyParam) -> None:
+    def __init__(self, params: PrimaryAssemblerParam) -> None:
         """Store the primary camera and the camera sync tolerance.
 
         Args:
-            params (PrimaryAssemblyParam): Parameters of the assembler,
+            params (PrimaryAssemblerParam): Parameters of the assembler,
                 already checked when the parameter object was built.
         """
         super().__init__(params=params)

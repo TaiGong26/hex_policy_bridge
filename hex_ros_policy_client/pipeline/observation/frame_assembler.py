@@ -25,7 +25,7 @@ from ...utils import linear_interpolate, pose_interpolate
 
 
 @dataclass(frozen=True)
-class ObservationFrameAssemblyParam:
+class FrameAssemblerParam:
     """Parameters shared by every observation frame assembler.
 
     Attributes:
@@ -53,7 +53,7 @@ class ObservationFrameAssemblyParam:
                 f"got {self.queue_capacity}")
 
 
-class ObservationFrameAssemblyBase(ABC):
+class FrameAssembler(ABC):
     """Assemble a single observation frame from the kept history.
 
     A frame is one stamp plus one sample of every declared device at that
@@ -68,11 +68,11 @@ class ObservationFrameAssemblyBase(ABC):
     by the subclass.
     """
 
-    def __init__(self, params: ObservationFrameAssemblyParam) -> None:
+    def __init__(self, params: FrameAssemblerParam) -> None:
         """Initialize the history buffer and the injected clock.
 
         Args:
-            params (ObservationFrameAssemblyParam): Parameters of the
+            params (FrameAssemblerParam): Parameters of the
                 assembler, already checked when the parameter object was
                 built.
         """
