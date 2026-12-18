@@ -15,6 +15,7 @@ import numpy as np
 from sensor_msgs.msg import CompressedImage
 
 from ..struct.device_struct import CameraObservation, ImageFrame
+from ..utils import time_util
 from .ros_device_base import RosDeviceBase
 
 class CameraDevice(RosDeviceBase):
@@ -53,7 +54,7 @@ class CameraDevice(RosDeviceBase):
         Returns:
             int: Time in nanoseconds.
         """
-        return stamp.sec * 1_000_000_000 + stamp.nanosec
+        return time_util.stamp_to_ns(stamp)
 
     def __init__(
         self,

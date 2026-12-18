@@ -12,10 +12,14 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
 
+import copy
 import numpy as np
 
+from ...utils import time_util
 from ...struct.cmd_struct import ControlIntent
+from ...utils import time_util
 from ...struct.device_struct import DeviceObservationFrame
+from ...utils import time_util
 from ...struct.geom_struct import Pose
 
 # How many observations are kept, so the increments have a reference to use.
@@ -30,9 +34,9 @@ class ActionProcessParam:
         arm_names (tuple[str, ...]): Arm names of the topology.
         now_fn (Callable[[], int]): Clock injected by the node, returning the
             current time in nanoseconds.
-        anchor_tolerance_ns (int): Largest distance in nanoseconds between a
-            chunk stamp and the observation used as its reference; beyond it
-            the chunk has no usable reference.
+        state_match_tolerance_ns (int): Largest distance in nanoseconds
+            between a chunk stamp and the observation used as its
+            reference; beyond it the chunk has no usable reference.
         anchor_capacity (int): How many observations are kept; the oldest
             one is dropped first.
         logger (Any | None): Logger used for drop lines.
@@ -40,7 +44,7 @@ class ActionProcessParam:
 
     arm_names: tuple[str, ...]
     now_fn: Callable[[], int]
-    anchor_tolerance_ns: int
+    state_match_tolerance_ns: int
     anchor_capacity: int = DEFAULT_ANCHOR_CAPACITY
     logger: Any | None = None
 
@@ -50,10 +54,10 @@ class ActionProcessParam:
         Raises:
             ValueError: If the tolerance or the capacity is not positive.
         """
-        if self.anchor_tolerance_ns <= 0:
+        if self.state_match_tolerance_ns <= 0:
             raise ValueError(
-                "anchor_tolerance_ns must be positive, "
-                f"got {self.anchor_tolerance_ns}")
+                "state_match_tolerance_ns must be positive, "
+                f"got {self.state_match_tolerance_ns}")
         if self.anchor_capacity <= 0:
             raise ValueError(
                 "anchor_capacity must be positive, "
@@ -70,32 +74,16 @@ class ActionProcessBase(ABC):
     """
 
     def __init__(self, params: ActionProcessParam) -> None:
-        """Store the topology, the clock and the reference policy.
-
-        Args:
-            params (ActionProcessParam): Parameters of the processor,
-                already checked when the parameter object was built.
-        """
+        """Initialize the process topology and reference buffer."""
         self._arm_names = tuple(params.arm_names)
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
-        self.__anchor_tolerance_ns = int(params.anchor_tolerance_ns)
-        # Stamps with their values, oldest first, bounded by the capacity:
-        # the search bisects them, so the order has to hold.
-        self.__anchors: deque[tuple[int, dict]] = deque(
-            maxlen=int(params.anchor_capacity))
+        self.__state_match_tolerance_ns = int(params.state_match_tolerance_ns)
+        self.__anchor_capacity = int(params.anchor_capacity)
+        self.__anchors: list[tuple[int, dict]] = []
 
     def push_obs(self, observation: DeviceObservationFrame) -> None:
-        """Keep one observation as the reference of the increment modes.
-
-        Both arm values are extracted here, because the control mode of a
-        future chunk is unknown and each mode needs its own value.
-
-        Args:
-            observation (DeviceObservationFrame): Assembled frame; only its arm
-                samples carry a reference, a sample whose arm state is
-                ``None`` is skipped, and a frame without a stamp is ignored.
-        """
+        """Capture one observation frame as a temporal reference."""
         stamp_ns = observation.get("stamp_ns")
 
         if stamp_ns is None:
@@ -109,7 +97,7 @@ class ActionProcessBase(ABC):
 
             joints = np.array(state.arm_pos, dtype=np.float64).reshape(-1)
             pose = np.asarray(
-                _pose_values(pose=state.ee_base), dtype=np.float64)
+                self._pose_values(pose=state.ee_base), dtype=np.float64)
 
             reference["arm"][name] = {"pos": joints, "ee": pose}
 
@@ -122,76 +110,54 @@ class ActionProcessBase(ABC):
             return
 
         entry = (int(stamp_ns), reference)
+        
+        # maintain the buffer in chronological order
         if not self.__anchors or entry[0] >= self.__anchors[-1][0]:
-            # In stamp order, so a full deque drops its oldest stamp itself.
             self.__anchors.append(entry)
-            return
+        else:
+            idx = bisect_left(self.__anchors, (entry[0],))
+            self.__anchors.insert(idx, entry)
 
-        # A frame that arrives late is placed where its stamp belongs. Only
-        # the stamp is compared: the value holds arrays, and comparing two
-        # equal stamps by value would compare them.
-        index = bisect_left(self.__anchors, (entry[0],))
-        if len(self.__anchors) == self.__anchors.maxlen:
-            if index == 0:
-                # Older than every kept stamp: this one would be dropped.
-                return
-            self.__anchors.popleft()
-            index -= 1
-        self.__anchors.insert(index, entry)
+        # enforce capacity
+        if len(self.__anchors) > self.__anchor_capacity:
+            self.__anchors = self.__anchors[-self.__anchor_capacity:]
 
-    def _anchor_at(self, header_ns: int, arm_ctrl_mode: str) -> dict | None:
-        """Return the absolute values that a chunk's increments are added to.
-
-        ``header_ns`` comes from the model side and the stamps come from the
-        observation layer, so the two need not agree: the answer is the entry
-        whose stamp is the closest one, and no conversion is done. The history
-        is kept in stamp order, so only the entries on either side of the
-        insertion point can be the closest; the older one wins a tie.
-
-        Args:
-            header_ns (int): Reference time the chunk declares, in
-                nanoseconds.
-            arm_ctrl_mode (str): Mode of the arm value to pick, one of
-                ``ARM_CTRL_MODES``; the gripper is not affected by the mode.
-
-        Returns:
-            dict | None: ``arm`` mapping of device name to the value of the
-            requested mode, ``grip`` mapping of device name to the gripper
-            position, ``None`` when the history is empty or nothing lies
-            within ``anchor_tolerance_ns`` of ``header_ns``.
-        """
+    def _match_reference_state(self, query_ns: int, ctrl_mode: str) -> dict | None:
+        """Retrieve the reference state nearest to the query time."""
         if not self.__anchors:
             self._logger.logw(
-                "[chunk.anchor/missing] action chunk dropped: no "
-                f"observation received yet, header_ns={header_ns}")
+                f"[chunk.anchor/empty] dropped: no reference for {query_ns}")
             return None
-        
-        index = bisect_left(self.__anchors, (header_ns,))
-        index = min(index, len(self.__anchors) - 1)
-        if index and header_ns - self.__anchors[index - 1][0] <= (
-                self.__anchors[index][0] - header_ns):
-            index -= 1
 
-        stamp_ns, values = self.__anchors[index]
-        
-        if abs(stamp_ns - header_ns) > self.__anchor_tolerance_ns:
-            limit_ms = self.__anchor_tolerance_ns / 1e6
+        # 1. nearest neighbor search (O(log N))
+        stamps = [a[0] for a in self.__anchors]
+        idx = bisect_left(stamps, query_ns)
+
+        if idx == 0:
+            best_idx = 0
+        elif idx == len(stamps):
+            best_idx = -1
+        else:
+            # tie-break to the older sample
+            best_idx = idx - 1 if (query_ns - stamps[idx-1] <= stamps[idx] - query_ns) else idx
+
+        stamp_ns, state_data = self.__anchors[best_idx]
+
+        # 2. temporal gating
+        if abs(stamp_ns - query_ns) > self.__state_match_tolerance_ns:
+            limit_ms = time_util.ns_to_ms(self.__state_match_tolerance_ns)
             self._logger.logw(
-                "[chunk.anchor/missing] action chunk dropped: no observation "
-                f"within {limit_ms:.1f}ms of header_ns={header_ns}, "
-                f"history={len(self.__anchors)}")
+                f"[chunk.anchor/stale] no reference within {limit_ms:.1f}ms "
+                f"of {query_ns}")
             return None
-        
-        anchor = {"arm": {},
-                  "grip": {name: value.copy()
-                           for name, value in values["grip"].items()}}
-        
-        for name, per_mode in values["arm"].items():
-            chosen = per_mode.get(arm_ctrl_mode)
-            if chosen is not None:
-                anchor["arm"][name] = chosen.copy()
 
-        return anchor
+        # 3. protect and return (deep copy everything retrieved from history)
+        return copy.deepcopy({
+            "arm": {name: modes[ctrl_mode]
+                    for name, modes in state_data["arm"].items()
+                    if ctrl_mode in modes},
+            "grip": state_data["grip"]
+        })
 
     @abstractmethod
     def push_chunk(self, chunk: dict) -> bool:
@@ -238,16 +204,16 @@ class ActionProcessBase(ABC):
         self.__anchors.clear()
 
 
-def _pose_values(pose: Pose) -> list[float]:
-    """Flatten one pose into the seven values the wire carries.
+    def _pose_values(self, pose: Pose) -> list[float]:
+        """Flatten one pose into the seven values the wire carries.
 
-    Args:
-        pose (Pose): Position and orientation of the end effector.
+        Args:
+            pose (Pose): Position and orientation of the end effector.
 
-    Returns:
-        list[float]: Seven values as ``(x, y, z, qw, qx, qy, qz)``.
-    """
-    position = pose.position
-    orientation = pose.orientation
-    return [position.x, position.y, position.z,
-            orientation.w, orientation.x, orientation.y, orientation.z]
+        Returns:
+            list[float]: Seven values as ``(x, y, z, qw, qx, qy, qz)``.
+        """
+        position = pose.position
+        orientation = pose.orientation
+        return [position.x, position.y, position.z,
+                orientation.w, orientation.x, orientation.y, orientation.z]

@@ -62,9 +62,9 @@ class DataInterface(InterfaceBase):
         self.__node.declare_parameter('arrive_threshold', 0.05)
         self.__node.declare_parameter('init_timeout_s', 5.0)
         self.__node.declare_parameter('max_episode_s', 120.0)
-        self.__node.declare_parameter('data_freshness_ms', 40.0)
-        self.__node.declare_parameter('camera_skew_ms', 40.0)
-        self.__node.declare_parameter('anchor_tolerance_ms', 100.0)
+        self.__node.declare_parameter('max_sample_age_ms', 40.0)
+        self.__node.declare_parameter('camera_sync_tolerance_ms', 40.0)
+        self.__node.declare_parameter('state_match_tolerance', 100.0)
         self.__node.declare_parameter('observation_topic',
                                       'policy/observation')
         self.__node.declare_parameter('inference_topic',
@@ -96,12 +96,12 @@ class DataInterface(InterfaceBase):
             self.__node.get_parameter('init_timeout_s').value,
             "max_episode_s":
             self.__node.get_parameter('max_episode_s').value,
-            "data_freshness_ms":
-            self.__node.get_parameter('data_freshness_ms').value,
-            "camera_skew_ms":
-            self.__node.get_parameter('camera_skew_ms').value,
-            "anchor_tolerance_ms":
-            self.__node.get_parameter('anchor_tolerance_ms').value,
+            "max_sample_age_ms":
+            self.__node.get_parameter('max_sample_age_ms').value,
+            "camera_sync_tolerance_ms":
+            self.__node.get_parameter('camera_sync_tolerance_ms').value,
+            "state_match_tolerance":
+            self.__node.get_parameter('state_match_tolerance').value,
             "observation_topic":
             self.__node.get_parameter('observation_topic').value,
             "inference_topic":
@@ -136,7 +136,10 @@ class DataInterface(InterfaceBase):
 
 
     def __spin(self):
-        rclpy.spin(self.__node)
+        try:
+            rclpy.spin(self.__node)
+        except rclpy.executors.ExternalShutdownException:
+            pass
 
     def ok(self):
         return rclpy.ok()

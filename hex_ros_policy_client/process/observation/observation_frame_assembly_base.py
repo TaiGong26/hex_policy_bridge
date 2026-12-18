@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from bisect import bisect_right
-from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -26,13 +26,13 @@ from ...utils import linear_interpolate, pose_interpolate
 
 @dataclass(frozen=True)
 class ObservationFrameAssemblyParam:
-    """Hold what every observation frame assembler needs at run time.
+    """Parameters shared by every observation frame assembler.
 
     Attributes:
         now_fn (Callable[[], int]): Clock injected by the node, returning the
             current time in nanoseconds.
         queue_capacity (int): How many pushed observations are kept for the
-            blending; the oldest one leaves first, and two are needed to
+            interpolation; the oldest one leaves first, and two are needed to
             bracket one instant.
         logger (Any | None): Logger that receives the refusal lines.
     """
@@ -54,23 +54,22 @@ class ObservationFrameAssemblyParam:
 
 
 class ObservationFrameAssemblyBase(ABC):
-    """Assemble the frame that the protocol layer publishes.
+    """Assemble a single observation frame from the kept history.
 
     A frame is one stamp plus one sample of every declared device at that
-    instant. The node pushes the newest observations and asks for a frame at
-    its own rate; this class keeps those observations and places every
-    device at the instant a subclass asks for.
+    instant. Inputs are deep copied on entry and outputs on exit, so neither
+    the device that produced one nor the caller that received a frame can
+    change the kept history.
 
-    Samples are copied on the way in and on the way out, so neither the device
-    that produced one nor the caller that received a frame can change the kept
-    history.
-
-    Choosing the instant and refusing a frame are policy and stay in the
-    subclass; keeping the observations and blending them happens once, here.
+    ``Robot.read_obs()`` supplies camera and arm samples only; it has no
+    top-level ``stamp_ns``. Each arm is timed by its own
+    ``ArmObservation.stamp_ns``. The assembled frame is the first place a
+    top-level ``stamp_ns`` appears, and it equals the target instant chosen
+    by the subclass.
     """
 
     def __init__(self, params: ObservationFrameAssemblyParam) -> None:
-        """Store the clock, the logger and an empty history.
+        """Initialize the history buffer and the injected clock.
 
         Args:
             params (ObservationFrameAssemblyParam): Parameters of the
@@ -79,77 +78,74 @@ class ObservationFrameAssemblyBase(ABC):
         """
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
-        self.__history: deque[dict] = deque(maxlen=int(params.queue_capacity))
+        self.__capacity = int(params.queue_capacity)
+        self.__history: list[dict] = []
 
     def push_obs(self, observation: dict) -> None:
-        """Keep one observation so a later frame can be blended from it.
+        """Deep copy and append one ``Robot.read_obs()`` snapshot.
 
-        The device layer already returns independent copies from
-        ``get_obs``, so the history holds them directly without copying
-        again.
+        Arrival order is kept; there is no top-level stamp to sort on. When
+        the capacity is exceeded the oldest entry is dropped.
 
         Args:
             observation (dict): Output of ``Robot.read_obs()``, grouped under
                 ``camera`` and ``arm`` and keyed by device name.
         """
-        kept_observation: dict = {
-            "camera": dict(observation["camera"]),
-            "arm": dict(observation["arm"]),
-        }
-        self.__history.append(kept_observation)
+        self.__history.append(copy.deepcopy(observation))
+        if len(self.__history) > self.__capacity:
+            self.__history = self.__history[-self.__capacity:]
 
     def reset(self) -> None:
-        """Forget the kept observations so a new task starts empty."""
-        self.__history.clear()
+        """Purge the observation history."""
+        self.__history = []
 
     @abstractmethod
     def get_obs(self) -> DeviceObservationFrame | None:
         """Assemble the frame of the instant this assembler works on.
 
         Returns:
-            DeviceObservationFrame | None: ``{"stamp_ns", "camera", "arm"}``
-            when every device can be placed at that instant, ``None`` when the
-            frame is refused.
+            DeviceObservationFrame | None: Frame of the chosen instant, or
+            ``None`` when the frame is refused.
         """
 
     def _latest_observation(self) -> dict | None:
-        """Return the newest kept observation.
+        """Return the newest observation in the buffer.
 
         Returns:
-            dict | None: Output of ``Robot.read_obs()``, ``None`` before the
-            first one arrives.
+            dict | None: Newest kept observation, or ``None`` when the
+            history is empty.
         """
         return self.__history[-1] if self.__history else None
 
-    def _blend_frame_at(self, target_ns: int) -> DeviceObservationFrame | None:
-        """Place every device at one instant and return the frame.
+    def _assemble_frame_at(
+            self,
+            target_ns: int,
+    ) -> DeviceObservationFrame | None:
+        """Assemble a device observation frame at a given instant.
 
-        Every array of the frame is new, so a caller cannot reach the kept
-        observations through it. Images are not blended, a picture cannot be
-        interpolated, so the newest one is copied. Arm positions and the end
-        effector pose are blended; velocities and efforts are copied from the
-        older sample.
+        Cameras are taken from the newest kept observation without
+        interpolation. Each arm is placed by finding the bracketing pair of
+        that arm's own samples in history and interpolating between them.
 
         Args:
-            target_ns (int): Instant the frame describes, in nanoseconds.
+            target_ns (int): Target instant, in nanoseconds, at which every
+                device must be sampled.
 
         Returns:
-            DeviceObservationFrame | None: ``{"stamp_ns", "camera", "arm"}``
-            at ``target_ns``,
-            ``None`` when an arm has no sample, or no pair of samples that
-            brackets the instant.
+            DeviceObservationFrame | None: Frame containing the aligned
+            camera and arm samples, or ``None`` when the observation history
+            is empty or an arm has no usable sample around ``target_ns``.
         """
         latest_observation = self._latest_observation()
         if latest_observation is None:
             return None
-        assembled_frame = DeviceObservationFrame(
+
+        assembled = DeviceObservationFrame(
             stamp_ns=target_ns,
-            camera={},
+            camera=copy.deepcopy(latest_observation["camera"]),
             arm={},
         )
-        for device_name, camera_sample in latest_observation[
-                "camera"].items():
-            assembled_frame["camera"][device_name] = camera_sample
+
         for device_name, arm_sample in latest_observation["arm"].items():
             if arm_sample is None or arm_sample.arm_state is None:
                 self._logger.logw(
@@ -165,21 +161,23 @@ class ObservationFrameAssemblyBase(ABC):
                     f"[obs.assemble/source_missing] whole frame dropped: "
                     f"arm {device_name} has no sample in history")
                 return None
-            assembled_frame["arm"][device_name] = self.__blend_arm(
+            assembled["arm"][device_name] = self.__interpolate_arm(
                 pair=pair,
                 target_ns=target_ns,
             )
-        return assembled_frame
+
+        return assembled
 
     def __find_nearest_pair(
-            self, device_name: str,
+            self,
+            device_name: str,
             target_ns: int,
     ) -> tuple[ArmObservation | None, ArmObservation | None] | None:
-        """Find the samples nearest to the instant in the history.
+        """Find the samples of one arm nearest to the target instant.
 
-        Uses binary search on the stamp of each kept observation for the
-        arm, so the search is logarithmic. The history is expected to hold
-        strictly increasing stamps; a non-monotonic entry is skipped.
+        Builds a monotonic stamp sequence from that arm's
+        ``ArmObservation.stamp_ns`` across the history and bisects it. A
+        non-monotonic entry is skipped.
 
         Args:
             device_name (str): Arm name of the topology.
@@ -211,117 +209,123 @@ class ObservationFrameAssemblyBase(ABC):
         right = samples[index] if index < len(samples) else None
         return left, right
 
-
-    @staticmethod
-    def __blend_arm(
+    def __interpolate_arm(
+            self,
             pair: tuple[ArmObservation | None, ArmObservation | None],
             target_ns: int) -> ArmObservation:
-        """Place one arm of the topology at the instant.
+        """Interpolate one arm and gripper pair to the target instant.
 
-        When both sides exist, positions and the end effector pose are
-        linearly interpolated; velocities and efforts are copied from the
-        left sample. When only one side exists, that sample is returned with
-        its stamp replaced by ``target_ns``.
+        When both sides of the bracketing pair exist, positions and the end
+        effector pose are interpolated; velocities and efforts are copied
+        from the older sample. When only one side exists, that sample is
+        deep copied with its stamp replaced by ``target_ns``.
 
         Args:
-            pair (tuple): Left and right ``ArmObservation`` of the same arm;
-            either side may be ``None`` when the instant falls outside the
-            kept range.
+            pair (tuple[ArmObservation | None, ArmObservation | None]):
+                Left (at or before) and right (after) arm observations; either
+                side may be ``None``.
             target_ns (int): Instant the frame describes, in nanoseconds.
 
         Returns:
-            ArmObservation: Sample stamped ``target_ns``.
+            ArmObservation: Sample stamped ``target_ns``, never sharing
+            memory with the kept history.
         """
         left, right = pair
+
         if left is not None and right is not None:
-            elapsed_ns = target_ns - left.stamp_ns
-            duration_ns = right.stamp_ns - left.stamp_ns
-            blended_arm_state = None
-            if right.arm_state is not None:
-                blended_arm_state = ArmState(
+            elapsed = target_ns - left.stamp_ns
+            duration = right.stamp_ns - left.stamp_ns
+
+            blended_arm = None
+            if left.arm_state is not None and right.arm_state is not None:
+                blended_arm = ArmState(
                     arm_pos=linear_interpolate(
-                        start=left.arm_state.arm_pos,
-                        target=right.arm_state.arm_pos,
-                        elapsed_ns=elapsed_ns,
-                        duration_ns=duration_ns,
+                        left.arm_state.arm_pos,
+                        right.arm_state.arm_pos,
+                        elapsed,
+                        duration,
                     ),
                     arm_vel=left.arm_state.arm_vel.copy(),
                     arm_eff=left.arm_state.arm_eff.copy(),
-                    ee_base=ObservationFrameAssemblyBase.__blend_pose(
-                        older_pose=left.arm_state.ee_base,
-                        newer_pose=right.arm_state.ee_base,
-                        elapsed_ns=elapsed_ns,
-                        duration_ns=duration_ns,
+                    ee_base=self.__interpolate_pose(
+                        left.arm_state.ee_base,
+                        right.arm_state.ee_base,
+                        elapsed,
+                        duration,
                     ),
                 )
-            blended_grip_state = None
-            if (left.grip_state is not None
-                    and right.grip_state is not None):
-                blended_grip_state = GripState(
+
+            blended_grip = None
+            if left.grip_state is not None and right.grip_state is not None:
+                blended_grip = GripState(
                     grip_pos=linear_interpolate(
-                        start=left.grip_state.grip_pos,
-                        target=right.grip_state.grip_pos,
-                        elapsed_ns=elapsed_ns,
-                        duration_ns=duration_ns,
+                        left.grip_state.grip_pos,
+                        right.grip_state.grip_pos,
+                        elapsed,
+                        duration,
                     ),
                     grip_vel=left.grip_state.grip_vel.copy(),
                     grip_eff=left.grip_state.grip_eff.copy(),
                 )
+
             return ArmObservation(
                 stamp_ns=target_ns,
-                arm_state=blended_arm_state,
-                grip_state=blended_grip_state,
+                arm_state=blended_arm,
+                grip_state=blended_grip,
             )
-        single = left if left is not None else right
-        return ArmObservation(
+
+        source = left if left is not None else right
+        return copy.deepcopy(ArmObservation(
             stamp_ns=target_ns,
-            arm_state=single.arm_state,
-            grip_state=single.grip_state,
-        )
+            arm_state=source.arm_state,
+            grip_state=source.grip_state,
+        ))
 
-    @staticmethod
-    def __blend_pose(older_pose: Pose, newer_pose: Pose, elapsed_ns: int,
-                     duration_ns: int) -> Pose:
-        """Place one end effector pose at the instant.
+    def __interpolate_pose(
+            self,
+            older: Pose,
+            newer: Pose,
+            elapsed: int,
+            duration: int,
+    ) -> Pose:
+        """Interpolate one end-effector pose between two samples.
 
-        The position moves in proportion; the orientation follows the shortest
-        arc, so the result is a unit quaternion in ``(w, x, y, z)`` order.
+        The position moves in proportion; the orientation follows the
+        shortest arc, so the result is a unit quaternion in ``(w, x, y, z)``
+        order.
 
         Args:
-            older_pose (Pose): Pose of the older sample.
-            newer_pose (Pose): Pose of the newer sample.
-            elapsed_ns (int): Nanoseconds from the older sample to the
-                instant.
-            duration_ns (int): Nanoseconds between the two samples.
+            older (Pose): Pose of the older sample.
+            newer (Pose): Pose of the newer sample.
+            elapsed (int): Nanoseconds from the older sample to the instant.
+            duration (int): Nanoseconds between the two samples.
 
         Returns:
-            Pose: Pose at the instant.
+            Pose: Pose at the instant, built from new components.
         """
-        blended_values = pose_interpolate(
-            start=ObservationFrameAssemblyBase.__flatten_pose(
-                pose=older_pose),
-            target=ObservationFrameAssemblyBase.__flatten_pose(
-                pose=newer_pose),
-            elapsed_ns=elapsed_ns,
-            duration_ns=duration_ns,
+        interp_values = pose_interpolate(
+            start=self.__flatten_pose(older),
+            target=self.__flatten_pose(newer),
+            elapsed_ns=elapsed,
+            duration_ns=duration,
         )
         return Pose(
             position=Vector3(
-                x=float(blended_values[0]),
-                y=float(blended_values[1]),
-                z=float(blended_values[2]),
+                x=float(interp_values[0]),
+                y=float(interp_values[1]),
+                z=float(interp_values[2]),
             ),
             orientation=Quaternion(
-                w=float(blended_values[3]),
-                x=float(blended_values[4]),
-                y=float(blended_values[5]),
-                z=float(blended_values[6]),
+                w=float(interp_values[3]),
+                x=float(interp_values[4]),
+                y=float(interp_values[5]),
+                z=float(interp_values[6]),
             ),
         )
 
     @staticmethod
     def __flatten_pose(pose: Pose) -> np.ndarray:
-        """Read one pose as the seven numbers the interpolation works on.
+        """Convert one pose into the seven numbers the interpolation uses.
 
         Args:
             pose (Pose): Position and orientation of the end effector.
@@ -330,8 +334,9 @@ class ObservationFrameAssemblyBase(ABC):
             np.ndarray: Seven values ordered
             ``(x, y, z, qw, qx, qy, qz)``.
         """
-        position = pose.position
-        orientation = pose.orientation
-        return np.array([position.x, position.y, position.z,
-                         orientation.w, orientation.x,
-                         orientation.y, orientation.z], dtype=np.float64)
+        pos = pose.position
+        ori = pose.orientation
+        return np.array(
+            [pos.x, pos.y, pos.z, ori.w, ori.x, ori.y, ori.z],
+            dtype=np.float64,
+        )

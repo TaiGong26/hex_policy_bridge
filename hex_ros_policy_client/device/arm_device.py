@@ -27,7 +27,7 @@ from ..struct.cmd_struct import (
 )
 from ..struct.device_struct import ArmObservation, ArmState, GripState
 from ..struct.geom_struct import Pose, Quaternion, Vector3
-from ..utils.math_util.interpolation import pos_lim
+from ..utils import pos_lim, time_util
 from .ros_device_base import RosDeviceBase
 
 DEFAULT_QUEUE_CAPACITY = 30
@@ -291,8 +291,9 @@ class HexArmDevice(RosDeviceBase):
             msg = HexRosRoboManipCtrlStamped()
             self.__ctrl_msg = msg
         if target_time_ns is not None:
-            msg.header.stamp.sec = int(target_time_ns // 1_000_000_000)
-            msg.header.stamp.nanosec = int(target_time_ns % 1_000_000_000)
+            msg.header.stamp.sec = int(target_time_ns // time_util.NS_PER_SEC)
+            msg.header.stamp.nanosec = int(
+                target_time_ns % time_util.NS_PER_SEC)
         else:
             msg.header.stamp.sec = 0
             msg.header.stamp.nanosec = 0
@@ -585,7 +586,7 @@ class HexArmDevice(RosDeviceBase):
         err_limit = max(
             self.__params["arm"]["err_limit"],
             self.__params["arm"]["lim_vel"]
-            * max(travel_ns, 0) / 1_000_000_000,
+            * max(travel_ns, 0) / time_util.NS_PER_SEC,
         )
         return pos_lim(
             target=blended,
@@ -753,6 +754,6 @@ class HexArmDevice(RosDeviceBase):
         Returns:
             int: Time in nanoseconds.
         """
-        return int(stamp.sec) * 1_000_000_000 + int(stamp.nanosec)
+        return time_util.stamp_to_ns(stamp)
 
 
