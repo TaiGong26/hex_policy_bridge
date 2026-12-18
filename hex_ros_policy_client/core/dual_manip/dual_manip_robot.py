@@ -10,17 +10,14 @@ from typing import Any, Callable
 
 import yaml
 
-from ..device.arm_device import HexArmDevice
-from ..device.camera_device import CameraDevice
-from ..struct.cmd_struct import ControlIntent
-from ..struct.device_struct import (
+from ...device.arm_device import HexArmDevice
+from ...device.camera_device import CameraDevice
+from ...struct.cmd_struct import ControlIntent
+from ...struct.device_struct import (
     ArmObservation,
     CameraObservation,
     ImageFrame,
 )
-
-
-
 
 class DualManipRobot:
     """Robot assembled from a device table.
@@ -135,10 +132,11 @@ class DualManipRobot:
         """
         if self.__devices is None:
             return {}
+        cameras = self.__devices[self._SECTION_CAMERAS]
         return {
             name: self.__copy_camera(sample=device.get_obs(drain=False))
-            for name, device
-            in self.__devices[self._SECTION_CAMERAS].items()
+            for name, device in cameras.items()
+            if isinstance(device, CameraDevice)
         }
 
     def get_arm_state(self) -> dict[str, ArmObservation | None]:
@@ -154,10 +152,11 @@ class DualManipRobot:
         """
         if self.__devices is None:
             return {}
+        arms = self.__devices[self._SECTION_ARMS]
         return {
             name: device.get_obs(drain=False)
-            for name, device
-            in self.__devices[self._SECTION_ARMS].items()
+            for name, device in arms.items()
+            if isinstance(device, HexArmDevice)
         }
 
     @staticmethod

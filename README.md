@@ -60,7 +60,7 @@ typo stops it at once instead of silently using a fallback.
 Everything at once - both arm drivers, the keyboard node and the client:
 
 ```shell
-ros2 launch hex_ros_policy_client dual_manip_bringup.launch.py \
+ros2 launch hex_ros_policy_client dual_manip_policy_bringup.launch.py \
     robot_type:=firefly \
     left_robot_host:=172.25.0.81 left_robot_port:=8439 \
     right_robot_host:=172.25.0.81 right_robot_port:=9439
@@ -83,7 +83,7 @@ Cameras are **not** started by this launch: a RealSense driver publishes the
 colour stream beside it. Point the camera entry of the device table at that
 stream, and the client waits for it in `INIT` like for every other source.
 
-The client alone can be started with `policy_client.launch.py`, which takes
+The client alone can be started with `dual_manip_policy_client.launch.py`, which takes
 `device_path` and `recorder_dir` only.
 
 ### 3. Start a task
@@ -356,7 +356,7 @@ hex_ros_policy_client/
 │   │   └── ros_util/ros2_interface.py       # node, parameters, publishers, rate
 │   └── dual_manip_policy_client.py          # the node
 ├── launch/
-│   └── ros2/policy_client.launch.py
+│   └── ros2/dual_manip_policy_client.launch.py
 ├── test/                                    # unit tests and one integration harness
 ├── package.xml
 ├── setup.py

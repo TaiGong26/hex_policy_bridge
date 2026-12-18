@@ -56,7 +56,7 @@
 一条命令拉起全部：双臂驱动、键盘节点、客户端。
 
 ```shell
-ros2 launch hex_ros_policy_client dual_manip_bringup.launch.py \
+ros2 launch hex_ros_policy_client dual_manip_policy_bringup.launch.py \
     robot_type:=firefly \
     left_robot_host:=172.25.0.81 left_robot_port:=8439 \
     right_robot_host:=172.25.0.81 right_robot_port:=9439
@@ -77,7 +77,7 @@ ros2 launch hex_ros_policy_client dual_manip_bringup.launch.py \
 相机**不由该 launch 启动**：RealSense 驱动在旁边自行运行，把设备表中相机一项
 的 话题指向它发布的彩色流即可。客户端在 `INIT` 里会像等待其他源一样等待相机。
 
-只启动客户端可用 `policy_client.launch.py`，它只接受 `device_path` 与
+只启动客户端可用 `dual_manip_policy_client.launch.py`，它只接受 `device_path` 与
 `recorder_dir` 两个参数。
 
 ### 3. 开始任务
@@ -336,7 +336,7 @@ hex_ros_policy_client/
 │   │   └── ros_util/ros2_interface.py       # 节点、参数、发布器、节拍
 │   └── dual_manip_policy_client.py          # 节点本体
 ├── launch/
-│   └── ros2/policy_client.launch.py
+│   └── ros2/dual_manip_policy_client.launch.py
 ├── test/                                    # 单元测试与一个集成测试
 ├── package.xml
 ├── setup.py

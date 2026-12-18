@@ -9,25 +9,25 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from .core.dual_manip_robot import DualManipRobot
-from .core.state_machine import StateMachine
-from .pipeline.action.action_window import (
+from ..state_machine import StateMachine
+from .dual_manip_robot import DualManipRobot
+from ...pipeline.action.action_window import (
     ActionWindow,
     ActionWindowParam,
 )
-from .pipeline.observation.frame_assembler import BaseAssembler
-from .pipeline.observation.primary_assembler import (
+from ...pipeline.observation.frame_assembler import BaseAssembler
+from ...pipeline.observation.primary_assembler import (
     PrimaryAssemblerParam,
     PrimaryAssembler,
 )
-from .protocol.policy_middleware import PolicyMiddleware
-from .protocol.proto_helper import (
+from ...protocol.policy_middleware import PolicyMiddleware
+from ...protocol.proto_helper import (
     build_inference_frame,
     build_observation_frame,
     decode_action_chunk,
 )
-from .utils import DataInterface, time_util
-from .utils.common_util.csv_recorder import CsvRecorder
+from ...utils import DataInterface, time_util
+from ...utils.common_util.csv_recorder import CsvRecorder
 
 class DualManipPolicyClient:
     """Policy client for dual manipulator robots with cameras.
@@ -60,18 +60,26 @@ class DualManipPolicyClient:
         (__STATE_RUNNING, __STATE_EXIT),
     )
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        ros_interface: DataInterface,
+        observation: BaseAssembler,
+        action: ActionWindow,
+    ) -> None:
         """Build collaborators that do not need the device table.
 
-        The two assemblers are built on start instead, because they need the
-        device names the table declares. A failure here propagates, so nothing
-        is left half built.
+        A failure here propagates, so nothing is left half built.
+
+        Args:
+            ros_interface (DataInterface): Transport created by the caller.
+            observation (BaseAssembler): Frame assembler created by the caller.
+            action (ActionWindow): Action window created by the caller.
 
         Raises:
             ValueError: If a keyboard key is not one lowercase letter, or if
                 two keys share the same letter.
         """
-        self.__ros_interface = DataInterface(name="dual_manip_policy_client")
+        self.__ros_interface = ros_interface
         self.__logger = self.__ros_interface.getlogger()
         self.__params = self.__ros_interface.get_client_param()
 
@@ -94,8 +102,8 @@ class DualManipPolicyClient:
             now_fn=self.get_now_timestamp,
         )
 
-        self.__observation: BaseAssembler | None = None
-        self.__action_window: ActionWindow | None = None
+        self.__observation = observation
+        self.__action = action
         self.__recorder: CsvRecorder | None = None
 
         # keyboard events of this tick
@@ -120,52 +128,18 @@ class DualManipPolicyClient:
         self.__read_scalars()
 
     def start(self) -> None:
-        """Start the robot, build the assemblers and register the states.
+        """Start the robot and register the states.
 
         A failure inside the block releases what was already started and
         leaves the node unstarted, so the loop never runs over half built
         collaborators. The call is idempotent: a second call returns when
-        the assemblers were already built.
-
-        Raises:
-            ValueError: If the device table declares no camera.
+        the recorder was already built.
         """
-        if self.__observation is not None:
+        if self.__recorder is not None:
             return
 
         try:
             self.__robot.start()
-
-            arm_names = self.__robot.get_arm_name()
-            camera_names = self.__robot.get_camera_name()
-
-            if not camera_names:
-                raise ValueError(
-                    "device table declares no camera, "
-                    "so no frame can be anchored")
-
-            camera_sync_tolerance_ns = int(
-                self.__params["camera_sync_tolerance_ms"]
-                * time_util.NS_PER_MS)
-            state_match_tolerance_ns = int(
-                self.__params["state_match_tolerance"]
-                * time_util.NS_PER_MS)
-
-            self.__observation = PrimaryAssembler(
-                params=PrimaryAssemblerParam(
-                    now_fn=lambda: self.__current_timestamp,
-                    logger=self.__logger,
-                    primary_camera=camera_names[0],
-                    camera_sync_tolerance_ns=camera_sync_tolerance_ns,
-                ))
-
-            self.__action_window = ActionWindow(
-                params=ActionWindowParam(
-                    arm_names=arm_names,
-                    now_fn=lambda: self.__current_timestamp,
-                    state_match_tolerance_ns=state_match_tolerance_ns,
-                    logger=self.__logger,
-                ))
             self.__recorder = self.__build_recorder()
 
             state_handlers = {
@@ -489,13 +463,13 @@ class DualManipPolicyClient:
         self.__drain_chunks()
 
         # get target and dispatch
-        action_window = self.__action_window
-        if action_window is None:
+        action = self.__action
+        if action is None:
             return
 
         # the target advances at the rtc rate, the command repeats every tick
         if self.__rate_due("rtc"):
-            target = action_window.get_target()
+            target = action.get_target()
             if target is not None:
                 self.__last_target = target
                 
@@ -539,8 +513,8 @@ class DualManipPolicyClient:
         if not frames:
             return
 
-        action_window = self.__action_window
-        if action_window is None:
+        action = self.__action
+        if action is None:
             return
 
         for frame in frames:
@@ -551,14 +525,14 @@ class DualManipPolicyClient:
                     f"chunk skipped: decode failed: {error}")
                 continue
 
-            if action_window.push_chunk(chunk=chunk):
+            if action.push_chunk(chunk=chunk):
                 self.__write_action(chunk=chunk)
 
     def __publish_observation(self) -> None:
         """Publish the assembled frame and hand it to the action window."""
         observation = self.__observation
-        action_window = self.__action_window
-        if observation is None or action_window is None:
+        action = self.__action
+        if observation is None or action is None:
             return
 
         frame = observation.get_obs()
@@ -569,7 +543,7 @@ class DualManipPolicyClient:
 
         wire = build_observation_frame(observation=frame)
         if self.__policy_middleware.pub_obs(frame=wire):
-            action_window.push_obs(observation=frame)
+            action.push_obs(observation=frame)
             recorder = self.__recorder
             if recorder is not None:
                 recorder.write_obs(
@@ -636,8 +610,8 @@ class DualManipPolicyClient:
     def __clear_episode(self) -> None:
         """Drop what an episode accumulated so the next one starts clean."""
         self.__end_recording()
-        if self.__action_window is not None:
-            self.__action_window.reset()
+        if self.__action is not None:
+            self.__action.reset()
         if self.__observation is not None:
             self.__observation.reset()
 
@@ -751,21 +725,3 @@ class DualManipPolicyClient:
             if sample is not None:
                 recorder.write_arm_state(name=name, observation=sample)
 
-
-def main() -> int:
-    """Run the node until it reaches the terminal state.
-
-    Returns:
-        int: Process exit code, ``0`` on normal exit.
-    """
-    client = DualManipPolicyClient()
-
-    try:
-        client.start()
-        client.run()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        client.shutdown()
-
-    return 0

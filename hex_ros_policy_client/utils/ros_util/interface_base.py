@@ -48,6 +48,10 @@ class InterfaceBase(ABC):
     def get_nowstamp(self):
         raise NotImplementedError("InterfaceBase.get_nowstamp")
 
+    @abstractmethod
+    def get_nowstamp_ns(self) -> int:
+        raise NotImplementedError("InterfaceBase.get_nowstamp_ns")
+
     ####################
     ### logging
     ####################

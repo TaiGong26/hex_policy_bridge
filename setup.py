@@ -52,8 +52,8 @@ setup(
     license='Apache-2.0',
     entry_points={
         'console_scripts': [
-            'dual_manip_policy_client = '
-            'hex_ros_policy_client.dual_manip_policy_client:main',
+            'dual_manip_policy_bringup = '
+            'hex_ros_policy_client.core.dual_manip.dual_manip_policy_bringup:main',
         ],
     },
 )

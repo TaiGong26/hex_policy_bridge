@@ -31,7 +31,6 @@ class ActionParam:
     """Parameters every action pipeline takes.
 
     Attributes:
-        arm_names (tuple[str, ...]): Arm names of the topology.
         now_fn (Callable[[], int]): Clock injected by the node, returning the
             current time in nanoseconds.
         state_match_tolerance_ns (int): Largest distance in nanoseconds
@@ -42,7 +41,6 @@ class ActionParam:
         logger (Any | None): Logger used for drop lines.
     """
 
-    arm_names: tuple[str, ...]
     now_fn: Callable[[], int]
     state_match_tolerance_ns: int
     anchor_capacity: int = DEFAULT_ANCHOR_CAPACITY
@@ -74,8 +72,7 @@ class ActionBase(ABC):
     """
 
     def __init__(self, params: ActionParam) -> None:
-        """Initialize the arm names and the reference buffer."""
-        self._arm_names = tuple(params.arm_names)
+        """Initialize the reference buffer."""
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
         self.__state_match_tolerance_ns = int(params.state_match_tolerance_ns)

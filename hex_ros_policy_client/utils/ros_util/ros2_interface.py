@@ -14,6 +14,8 @@ import rclpy.node
 from builtin_interfaces.msg import Time
 from hex_ros_msgs.msg import HexRosTeleopKeyboardStateStamped
 from hex_util_msg.dataclass.dataclass_teleop import HexDcTeleopKeyboardState
+from ..math_util import time_util
+
 
 from .interface_base import InterfaceBase
 from rclpy.logging import LoggingSeverity
@@ -174,6 +176,15 @@ class DataInterface(InterfaceBase):
             Time: Current time as ``builtin_interfaces/Time``.
         """
         return self.__node.get_clock().now().to_msg()
+
+    def get_nowstamp_ns(self) -> int:
+        """Return the current clock of the node.
+        
+        Returns:
+            int: Current time in nanoseconds.
+        """
+        stamp = self.get_nowstamp()
+        return time_util.stamp_to_ns(stamp)
 
     ####################
     ### endpoints

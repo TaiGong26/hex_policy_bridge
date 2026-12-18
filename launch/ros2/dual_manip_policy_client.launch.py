@@ -37,7 +37,7 @@ def generate_launch_description():
 
     policy_client = Node(
         package=package_name,
-        executable="dual_manip_policy_client",
+        executable="dual_manip_policy_bringup",
         name="dual_manip_policy_client",
         output="screen",
         parameters=[
