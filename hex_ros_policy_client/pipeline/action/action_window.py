@@ -21,20 +21,15 @@ from ...struct.cmd_struct import (
     GripCommand,
 )
 from ...utils import time_util, DEFAULT_DECAY, weight_recency
-from .action_process_base import ActionProcessBase, ActionProcessParam
+from .action_base import ActionBase, ActionParam
 from .action_resolver import ACTION_RESOLVERS, as_received
 
 # How many resolved points are kept by default; the oldest one leaves first.
-DEFAULT_QUEUE_CAPACITY = 100
+DEFAULT_QUEUE_CAPACITY = 50
 
 # How far the window reaches by default; the meaning of the two numbers is
-# described on ``WindowQueryParam.window_steps``.
+# described on ``ActionWindowParam.window_steps``.
 DEFAULT_WINDOW_STEPS = (1.0, 1.0)
-
-
-
-_CHUNK_KEYS = ("stamp_ns", "chunk_step_interval_ms", "action_mode",
-               "arm_ctrl_mode", "arm", "grip")
 
 # Class of the command of each group; the group names are also the fields of
 # the ``ControlIntent`` the query assembles, so the two cannot drift apart.
@@ -44,8 +39,8 @@ _GROUPS = tuple(_COMMANDS)
 
 
 @dataclass(frozen=True)
-class WindowQueryParam(ActionProcessParam):
-    """Parameters of the window query.
+class ActionWindowParam(ActionParam):
+    """Parameters of the action window.
 
     Attributes:
         window_steps (tuple[float, float]): How far the window reaches around
@@ -65,7 +60,7 @@ class WindowQueryParam(ActionProcessParam):
     decay: float = DEFAULT_DECAY
 
     def __post_init__(self) -> None:
-        """Reject a window or a limit that cannot describe a query.
+        """Reject a window or a limit that cannot describe a target.
 
         Raises:
             ValueError: If a reach is not finite or is negative, if the
@@ -101,8 +96,8 @@ class _Setpoint:
     control: dict = field(default_factory=dict)
 
 
-class ActionWindowQuery(ActionProcessBase):
-    """Action processor that answers a time window with one weighted target.
+class ActionWindow(ActionBase):
+    """Action pipeline that answers a time window with one weighted target.
 
     A chunk is resolved once, on arrival, and cut into one point per step.
     A query takes the points that fall inside a window around the current
@@ -110,8 +105,8 @@ class ActionWindowQuery(ActionProcessBase):
     interpolated here.
     """
 
-    def __init__(self, params: WindowQueryParam) -> None:
-        """Initialize the query state and the setpoint buffer."""
+    def __init__(self, params: ActionWindowParam) -> None:
+        """Initialize the window state and the setpoint buffer."""
         super().__init__(params=params)
         self.__params = params
         self.__setpoint_buffer: list[_Setpoint] = []
@@ -412,8 +407,8 @@ class ActionWindowQuery(ActionProcessBase):
             included.
         """
         past_steps, future_steps = self.__params.window_steps
-        return (now_ns - int(round(past_steps * self.__latched_step_ns) - 1),
-                now_ns + int(round(future_steps * self.__latched_step_ns)) -1 )
+        return (now_ns - int(round(past_steps * (self.__latched_step_ns >> 1))),
+                now_ns + int(round(future_steps * (self.__latched_step_ns >> 1))) )
 
     def __warn_clock_backwards(self, now_ns: int) -> None:
         """Warn when the clock went backwards, keeping the stored points.

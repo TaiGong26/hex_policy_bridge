@@ -420,12 +420,8 @@ class HexArmDevice(RosDeviceBase):
             if (arm_params["ctrl_mod"] == "jnt"
                     and command.pos is not None):
                 pos_arr = np.asarray(command.pos, dtype=float).ravel()
-                pos = self.__interpolate_mit_pos(
-                    command_pos=pos_arr,
-                    target_time_ns=target_time_ns,
-                )
                 msg_arm_ctrl.jnt.pos = np.asarray(
-                    pos, dtype=float).ravel().tolist()
+                    pos_arr, dtype=float).ravel().tolist()
 
             # pos mode uses MIT interpolation locally instead of sending
             # the raw target and letting the driver ramp

@@ -145,10 +145,12 @@ ACTION_RESOLVERS = {
 }
 
 
-def resolve_absolute_targets(arm_ctrl_mode: str,
-                         action_mode: str,
-                         received: np.ndarray,
-                         anchor: np.ndarray | None = None) -> np.ndarray:
+def resolve_absolute_targets(
+        arm_ctrl_mode: str,
+        action_mode: str,
+        received: np.ndarray,
+        anchor: np.ndarray | None = None
+    ) -> np.ndarray:
     """Convert one matrix of received values into absolute values.
 
     Args:

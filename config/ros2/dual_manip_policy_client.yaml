@@ -1,7 +1,7 @@
 # Scalar parameters of the dual manip policy client node.
 # Every entry is declared and read at start up; a missing entry stops the node.
 # Device topics and per device settings live in dual_manip_devices.yaml.
-dual_manip_policy_client:
+/**/dual_manip_policy_client:
   ros__parameters:
     # Control loop rate [Hz] — paces the seven step loop.
     rate_ros: 1000.0
@@ -11,7 +11,7 @@ dual_manip_policy_client:
 
     # Chunk clear rate, Hz; stale chunks are dropped at this rate while the
     # node is not running.
-    rate_rtc: 33.0
+    rate_rtc: 100.0
 
     # Keyboard read rate, Hz; decimated by a counter, not by time.
     rate_keyboard: 100.0
@@ -32,7 +32,7 @@ dual_manip_policy_client:
     max_episode_s: 0.0
 
     # Age above which an observation source counts as stale [ms].
-    max_sample_age_ms: 40.0
+    max_sample_age_ms: 100.0
     camera_sync_tolerance_ms: 40.0
     state_match_tolerance: 40.0
 

@@ -13,6 +13,11 @@ import yaml
 from ..device.arm_device import HexArmDevice
 from ..device.camera_device import CameraDevice
 from ..struct.cmd_struct import ControlIntent
+from ..struct.device_struct import (
+    ArmObservation,
+    CameraObservation,
+    ImageFrame,
+)
 
 
 
@@ -117,30 +122,77 @@ class DualManipRobot:
         """
         return self.device_names.get(self._SECTION_ARMS, ())
 
-    def read_obs(self) -> dict:
-        """Merge the newest sample of every device.
+    def get_camera_frame(self) -> dict[str, CameraObservation | None]:
+        """Return an independent copy of the newest frame of every camera.
 
-        The device queues are read without draining, because the assembly
-        needs a pair of samples that brackets the target instant; clearing a
-        queue on every tick would leave it empty most of the time and no
-        pair could ever be found.
+        The device queues are read without draining. The pixel buffer is
+        copied here, because the camera cache reuses one object per stamp.
 
         Returns:
-            dict: ``{"camera": {name: sample}, "arm": {name: sample}}`` with
-            the keys of the device table, ``None`` where a device has no
-            sample yet, and both groups empty before start and after stop.
+            dict[str, CameraObservation | None]: Camera name to its newest
+            frame, ``None`` where that camera has no sample yet, empty
+            before start and after stop.
         """
         if self.__devices is None:
-            return {"camera": {}, "arm": {}}
-        cameras = {
+            return {}
+        return {
+            name: self.__copy_camera(sample=device.get_obs(drain=False))
+            for name, device
+            in self.__devices[self._SECTION_CAMERAS].items()
+        }
+
+    def get_arm_state(self) -> dict[str, ArmObservation | None]:
+        """Return the newest state of every arm.
+
+        The device queues are read without draining. Each arm observation
+        already carries its own arrays, so no second copy is made here.
+
+        Returns:
+            dict[str, ArmObservation | None]: Arm name to its newest state,
+            ``None`` where that arm has no sample yet, empty before start
+            and after stop.
+        """
+        if self.__devices is None:
+            return {}
+        return {
             name: device.get_obs(drain=False)
             for name, device
-            in self.__devices[self._SECTION_CAMERAS].items()}
-        arms = {
-            name: device.get_obs(drain=False)
-            for name, device
-            in self.__devices[self._SECTION_ARMS].items()}
-        return {"camera": cameras, "arm": arms}
+            in self.__devices[self._SECTION_ARMS].items()
+        }
+
+    @staticmethod
+    def __copy_camera(
+            sample: CameraObservation | None) -> CameraObservation | None:
+        """Copy one camera frame so its pixel buffer is not shared.
+
+        Args:
+            sample (CameraObservation | None): Frame from the camera cache,
+                or ``None`` before the first image.
+
+        Returns:
+            CameraObservation | None: Frame with a new pixel buffer, or
+            ``None`` when ``sample`` is ``None``.
+        """
+        if sample is None:
+            return None
+        rgb = sample.rgb
+        depth = sample.depth
+        return CameraObservation(
+            rgb=ImageFrame(
+                ts_ns=rgb.ts_ns,
+                encoding=rgb.encoding,
+                width=rgb.width,
+                height=rgb.height,
+                data=rgb.data.copy(),
+            ),
+            depth=None if depth is None else ImageFrame(
+                ts_ns=depth.ts_ns,
+                encoding=depth.encoding,
+                width=depth.width,
+                height=depth.height,
+                data=depth.data.copy(),
+            ),
+        )
 
     def send_ctrl(self, target: ControlIntent) -> None:
         """Transpose a target into per device commands and dispatch them.
@@ -181,7 +233,6 @@ class DualManipRobot:
                     grip_command=commands.get(self._COMMAND_GRIP),
                     target_time_ns=target.stamp_ns,
                 )
-
 
     def move_to_stable(
         self,

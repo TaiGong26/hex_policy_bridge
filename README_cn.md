@@ -312,15 +312,15 @@ hex_ros_policy_client/
 │   │   ├── ros_device_base.py               # 端点创建、时间戳解析
 │   │   ├── arm_device.py                    # 机械臂与夹爪端点
 │   │   └── camera_device.py                 # 彩色与深度端点
-│   ├── process/
+│   ├── pipeline/
 │   │   ├── action/
-│   │   │   ├── action_process_base.py       # 动作源接口
-│   │   │   ├── action_restore.py            # 增量还原为绝对位置
-│   │   │   └── action_window_query.py       # 时间窗、混合、命令构造
+│   │   │   ├── action_base.py               # 参考状态与动作接口
+│   │   │   ├── action_resolver.py           # 增量还原为绝对值
+│   │   │   └── action_window.py             # 时间窗、混合、命令构造
 │   │   └── observation/
-│   │       ├── observation_frame_assembly_base.py   # 历史、夹逼、混合
-│   │       ├── primary_observation_assembly.py      # 以主相机为基准组帧
-│   │       └── bias_observation_assembly.py         # 固定偏置组帧
+│   │       ├── frame_assembler.py           # 历史、夹逼、混合
+│   │       ├── primary_assembler.py         # 以主相机为基准组帧
+│   │       └── bias_assembler.py            # 固定偏置组帧
 │   ├── protocol/
 │   │   ├── policy_middleware.py             # Zenoh 会话、三条键、收块队列
 │   │   └── proto_helper.py                  # 组帧与解帧
@@ -389,9 +389,9 @@ python3 test/edge_harness.py --scenario all --budget 30
 |---|---|
 | 增删设备、改话题、图像尺寸、`lim_*`、`grav`、`stable_position` | 只改 `config/ros2/dual_manip_devices.yaml` |
 | 改频率、时间限制、阈值或 Zenoh 键名 | 只改 `config/ros2/dual_manip_policy_client.yaml` |
-| 支持另一种动作编码 | 在 `ACTION_RESTORERS`（`process/action/action_restore.py`）加一条 |
-| 改时间窗的混合方式 | `WindowQueryParam` 字段与 `action_window_query.py` |
-| 改观测组装方式 | `process/observation/observation_frame_assembly_base.py` |
+| 支持另一种动作编码 | 在 `ACTION_RESOLVERS`（`pipeline/action/action_resolver.py`）加一条 |
+| 改时间窗的混合方式 | `ActionWindowParam` 字段与 `pipeline/action/action_window.py` |
+| 改观测组装方式 | `pipeline/observation/frame_assembler.py` |
 | 改帧的线上格式 | `hex_util_zenoh.proto_util.policy_proto_schema`（形状）与 `proto_helper.py`（组帧与解帧） |
 | 更换承载 | 只改 `protocol/policy_middleware.py` |
 | 支持另一种控制模式 | `struct/cmd_struct.py` 加一项，`device/arm_device.py` 加一行 |

@@ -28,7 +28,7 @@ arms:
       ctrl_mod: "mit"
       lim_vel: 0.5
       lim_acc: 50.0
-      err_limit: 0.15
+      err_limit: 0.1
       grav: [0.0, 0.0, -9.81]
       stable_position: [0.0, -1.5, 3.0, 0.0, 0.0, 0.0]
       kp: [50.0, 50.0, 50.0, 50.0, 20.0, 20.0]
@@ -52,7 +52,7 @@ arms:
       ctrl_mod: "mit"
       lim_vel: 0.5
       lim_acc: 50.0
-      err_limit: 0.15
+      err_limit: 0.1
       grav: [0.0, 0.0, -9.81]
       stable_position: [0.0, -1.5, 3.0, 0.0, 0.0, 0.0]
       kp: [50.0, 50.0, 50.0, 50.0, 20.0, 20.0]

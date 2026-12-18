@@ -11,13 +11,14 @@ from typing import Any
 
 from .core.dual_manip_robot import DualManipRobot
 from .core.state_machine import StateMachine
-from .process.action.action_window_query import (
-    ActionWindowQuery,
-    WindowQueryParam,
+from .pipeline.action.action_window import (
+    ActionWindow,
+    ActionWindowParam,
 )
-from .process.observation.primary_observation_assembly import (
-    PrimaryAssemblyParam,
-    PrimaryObservationAssembly,
+from .pipeline.observation.frame_assembler import BaseAssembler
+from .pipeline.observation.primary_assembler import (
+    PrimaryAssemblerParam,
+    PrimaryAssembler,
 )
 from .protocol.policy_middleware import PolicyMiddleware
 from .protocol.proto_helper import (
@@ -33,7 +34,7 @@ class DualManipPolicyClient:
 
     The node owns the main loop and a state machine. Every other object is a
     collaborator built on start: the robot, the observation assembler, the
-    action process and the transport. Nothing below the node knows about
+    action window and the transport. Nothing below the node knows about
     states.
     """
 
@@ -93,13 +94,9 @@ class DualManipPolicyClient:
             now_fn=self.get_now_timestamp,
         )
 
-        self.__observation: PrimaryObservationAssembly | None = None
-        self.__action_process: ActionWindowQuery | None = None
+        self.__observation: BaseAssembler | None = None
+        self.__action_window: ActionWindow | None = None
         self.__recorder: CsvRecorder | None = None
-
-        # current device samples, protected by __obs_lock
-        self.__current_obs: dict = {"camera": {}, "arm": {}}
-        self.__obs_lock = threading.Lock()
 
         # keyboard events of this tick
         self.__keyboard_events: dict[str, bool] = {
@@ -154,16 +151,16 @@ class DualManipPolicyClient:
                 self.__params["state_match_tolerance"]
                 * time_util.NS_PER_MS)
 
-            self.__observation = PrimaryObservationAssembly(
-                params=PrimaryAssemblyParam(
+            self.__observation = PrimaryAssembler(
+                params=PrimaryAssemblerParam(
                     now_fn=lambda: self.__current_timestamp,
                     logger=self.__logger,
                     primary_camera=camera_names[0],
                     camera_sync_tolerance_ns=camera_sync_tolerance_ns,
                 ))
 
-            self.__action_process = ActionWindowQuery(
-                params=WindowQueryParam(
+            self.__action_window = ActionWindow(
+                params=ActionWindowParam(
                     arm_names=arm_names,
                     now_fn=lambda: self.__current_timestamp,
                     state_match_tolerance_ns=state_match_tolerance_ns,
@@ -361,13 +358,17 @@ class DualManipPolicyClient:
 
         
         #### read device samples
-        obs = self.__robot.read_obs()
-        with self.__obs_lock:
-            self.__current_obs = obs
+        arms = self.__robot.get_arm_state()
+        observation = self.__observation
+        if observation is not None:
+            observation.push_arm(arms=arms)
+            if self.__rate_due("rtc"):
+                observation.push_camera(
+                    cameras=self.__robot.get_camera_frame())
 
         #### write csv
         if self.__rate_due("csv"):
-            self.__write_arm_state(obs=obs)
+            self.__write_arm_state(arms=arms)
         
         #### publish observation and inference state
         running = self.__state_machine.state == self.__STATE_RUNNING
@@ -484,17 +485,17 @@ class DualManipPolicyClient:
 
         self.__flags["stale_source_warned"] = False
         
-        # drain queued action chunks to the action process
+        # drain queued action chunks into the action window
         self.__drain_chunks()
 
         # get target and dispatch
-        action_process = self.__action_process
-        if action_process is None:
+        action_window = self.__action_window
+        if action_window is None:
             return
 
         # the target advances at the rtc rate, the command repeats every tick
         if self.__rate_due("rtc"):
-            target = action_process.get_target()
+            target = action_window.get_target()
             if target is not None:
                 self.__last_target = target
                 
@@ -525,21 +526,21 @@ class DualManipPolicyClient:
 
     def __drain_chunks(self) -> None:
         """Take every queued chunk and hand the valid ones to the action
-        process.
+        window.
 
         The whole queue is handed over on every tick, not just the newest
         frame: the chunks of one link overlap in time, so the action window
         blends across them and dropping the older ones would lose that
         overlap. Chunks arriving before the first observation is published
-        are held back, because the action process needs an anchor and none
+        are held back, because the action window needs an anchor and none
         exists yet.
         """
         frames = self.__policy_middleware.request_chunk()
         if not frames:
             return
 
-        action_process = self.__action_process
-        if action_process is None:
+        action_window = self.__action_window
+        if action_window is None:
             return
 
         for frame in frames:
@@ -550,20 +551,16 @@ class DualManipPolicyClient:
                     f"chunk skipped: decode failed: {error}")
                 continue
 
-            if action_process.push_chunk(chunk=chunk):
+            if action_window.push_chunk(chunk=chunk):
                 self.__write_action(chunk=chunk)
 
     def __publish_observation(self) -> None:
-        """Push the newest observation and publish the assembled frame."""
+        """Publish the assembled frame and hand it to the action window."""
         observation = self.__observation
-        action_process = self.__action_process
-        if observation is None or action_process is None:
+        action_window = self.__action_window
+        if observation is None or action_window is None:
             return
 
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        observation.push_obs(observation=current_obs)
         frame = observation.get_obs()
         if frame is None:
             self.__logger.logw(
@@ -572,7 +569,7 @@ class DualManipPolicyClient:
 
         wire = build_observation_frame(observation=frame)
         if self.__policy_middleware.pub_obs(frame=wire):
-            action_process.push_obs(observation=frame)
+            action_window.push_obs(observation=frame)
             recorder = self.__recorder
             if recorder is not None:
                 recorder.write_obs(
@@ -591,24 +588,15 @@ class DualManipPolicyClient:
             tuple[str, int]: Device name and age in nanoseconds;
             ``("", 0)`` when nothing is known.
         """
-        worst_name = ""
-        worst_age_ns = 0
+        observation = self.__observation
+        if observation is None:
+            return "", 0
 
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        for samples in current_obs.values():
-            for name, sample in (samples or {}).items():
-                stamp_ns = self.__sample_stamp(sample=sample)
-                if stamp_ns is None:
-                    continue
-
-                age_ns = now_ns - stamp_ns
-                if age_ns > worst_age_ns:
-                    worst_name = name
-                    worst_age_ns = age_ns
-
-        return worst_name, worst_age_ns
+        ages = observation.sample_ages(now_ns=now_ns)
+        if not ages:
+            return "", 0
+        name, age_ns = max(ages.items(), key=lambda item: item[1])
+        return name, age_ns
 
     
     ##########################
@@ -648,8 +636,8 @@ class DualManipPolicyClient:
     def __clear_episode(self) -> None:
         """Drop what an episode accumulated so the next one starts clean."""
         self.__end_recording()
-        if self.__action_process is not None:
-            self.__action_process.reset()
+        if self.__action_window is not None:
+            self.__action_window.reset()
         if self.__observation is not None:
             self.__observation.reset()
 
@@ -669,17 +657,10 @@ class DualManipPolicyClient:
         declared.update(self.__robot.get_arm_name())
         declared.update(self.__robot.get_camera_name())
 
-        present = set()
-
-        with self.__obs_lock:
-            current_obs = self.__current_obs
-
-        for samples in current_obs.values():
-            for name, sample in (samples or {}).items():
-                if sample is not None:
-                    present.add(name)
-
-        return declared <= present
+        observation = self.__observation
+        if observation is None:
+            return False
+        return declared <= observation.arrived_names()
 
     def __read_keyboard(self) -> None:
         """Read the keyboard once and keep only the edges of this tick.
@@ -757,16 +738,16 @@ class DualManipPolicyClient:
         if recorder is not None:
             recorder.write_action(chunk=chunk)
 
-    def __write_arm_state(self, obs: dict) -> None:
+    def __write_arm_state(self, arms: dict) -> None:
         """Record the arm samples of this tick when recording is on.
 
         Args:
-            obs (dict): Output of ``Robot.read_obs()`` of this tick.
+            arms (dict): Output of ``Robot.get_arm_state()`` of this tick.
         """
         recorder = self.__recorder
         if recorder is None:
             return
-        for name, sample in (obs.get("arm") or {}).items():
+        for name, sample in arms.items():
             if sample is not None:
                 recorder.write_arm_state(name=name, observation=sample)
 
