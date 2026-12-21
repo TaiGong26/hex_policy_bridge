@@ -74,32 +74,6 @@ class HexArmDevice(RosDeviceBase):
         GRIP_CTRL_MODES[1]: HexRosRoboGripCtrl.CTRL_MODE_TAU,
     }
 
-    @staticmethod
-    def __copy_arm(
-            observation: ArmObservation) -> ArmObservation:
-        """Copy one arm observation so no array is shared with the cache.
-
-        Args:
-            observation (ArmObservation): Observation returned earlier.
-
-        Returns:
-            ArmObservation: Copy carrying its own arrays.
-        """
-        arm = observation.arm_state
-        grip = observation.grip_state
-        return ArmObservation(
-            stamp_ns=observation.stamp_ns,
-            arm_state=None if arm is None else ArmState(
-                arm_pos=arm.arm_pos.copy(),
-                arm_vel=arm.arm_vel.copy(),
-                arm_eff=arm.arm_eff.copy(),
-                ee_base=arm.ee_base),
-            grip_state=None if grip is None else GripState(
-                grip_pos=grip.grip_pos.copy(),
-                grip_vel=grip.grip_vel.copy(),
-                grip_eff=grip.grip_eff.copy()))
-
-
     def __init__(
         self,
         name: str,
@@ -180,7 +154,7 @@ class HexArmDevice(RosDeviceBase):
                 "stable": grip_stable,
             },
         }
-        self.__cached: tuple[int, ArmObservation] | None = None
+        self.__last_states: ArmObservation | None = None
         # Separate bridge instance. Topic wiring is not done in this step.
         self.__state_bridge: Any | None = None
         self.__stable_deadline_ns: int | None = None
@@ -196,6 +170,7 @@ class HexArmDevice(RosDeviceBase):
         )
         self.__publisher = self.publishers[self._KEY_CTRL]
 
+
     def get_obs(self, drain: bool = True) -> ArmObservation | None:
         """Decode and package the latest arm and gripper observation.
 
@@ -209,14 +184,14 @@ class HexArmDevice(RosDeviceBase):
         """
         states = self.__get_last_states()
         if states is None:
+            self.__last_states = None
             return None
         stamp_ns, frame = states
-        cached = self.__cached
-        if cached is not None and cached[0] == stamp_ns:
-            return self.__copy_arm(observation=cached[1])
-        observation = self.__to_arm_observation(frame=frame)
-        self.__cached = (stamp_ns, observation)
-        return self.__copy_arm(observation=observation)
+        if (self.__last_states is None
+                or self.__last_states.stamp_ns != stamp_ns):
+            self.__last_states = self.__to_arm_observation(
+                frame=frame, stamp_ns=stamp_ns)
+        return self.__last_states
 
     def stop(self) -> None:
         """Release resources owned by this device.
@@ -225,7 +200,7 @@ class HexArmDevice(RosDeviceBase):
         reference, so no ROS message buffer or numpy array is held after
         shutdown.
         """
-        self.__cached = None
+        self.__last_states = None
         bridge = self.__state_bridge
         if bridge is not None:
             bridge.stop()
@@ -259,8 +234,7 @@ class HexArmDevice(RosDeviceBase):
             raise ValueError(
                 f"arm {self._name!r}: arm_command cannot be None")
 
-        states = self.__get_last_states()
-        if states is None:
+        if self.__last_states is None:
             self._logger.logw(
                 f"[arm.{self._name}/send_ctrl] arm command dropped: "
                 "no state to ramp from")
@@ -271,23 +245,19 @@ class HexArmDevice(RosDeviceBase):
         if msg is None:
             msg = HexRosRoboManipCtrlStamped()
             self.__ctrl_msg = msg
-        if target_time_ns is not None:
-            msg.header.stamp.sec = int(target_time_ns // time_util.NS_PER_SEC)
-            msg.header.stamp.nanosec = int(
-                target_time_ns % time_util.NS_PER_SEC)
-        else:
-            msg.header.stamp.sec = 0
-            msg.header.stamp.nanosec = 0
-        _stamp_ns, frame = states
-        curr_pos = np.asarray(frame.arm_pos, dtype=float).ravel()
-        if not self.__build_arm_ctrl(
-                command=arm_command,
-                target_time_ns=target_time_ns,
-                curr_pos=curr_pos,
-        ):
+        arm_cmd = self.__resolve_arm_ctrl(
+            command=arm_command,
+            target_time_ns=target_time_ns,
+        )
+        if arm_cmd is None:
             return
-        self.__build_grip_ctrl(command=grip_command)
-        self.__publisher.publish(msg)
+        grip_cmd = self.__resolve_grip_ctrl(command=grip_command)
+        self.__publish_ctrl(
+            msg=msg,
+            arm_command=arm_cmd,
+            grip_command=grip_cmd,
+            target_time_ns=target_time_ns,
+        )
 
     def move_to_stable(
         self,
@@ -313,7 +283,7 @@ class HexArmDevice(RosDeviceBase):
         goal_pos = self.__stable_pos()
         if goal_pos is None:
             return True
-        measured = self.__measured_pos()
+        measured = self.__curr_pos()
         if measured is None:
             return False
         if len(measured) != len(goal_pos):
@@ -351,46 +321,164 @@ class HexArmDevice(RosDeviceBase):
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos))
 
-    def __build_arm_ctrl(
+    def __resolve_arm_ctrl(
         self,
         command: ArmCommand | None,
         target_time_ns: int | None = None,
-        curr_pos: np.ndarray | None = None,
-    ) -> bool:
-        """Write the arm part of the command into the held message.
-
-        The fields of a command depend on its mode, and the message is kept
-        between ticks, so every field a mode may set is cleared first; a
-        value left from the previous tick would otherwise travel again.
+    ) -> ArmCommand | None:
+        """Resolve one arm command without writing a ROS message.
 
         Args:
-            command (ArmCommand | None): Arm command to write.
-            target_time_ns (int | None): Target time in nanoseconds; unused
-                by the built message.
+            command (ArmCommand | None): Arm command from the caller.
+            target_time_ns (int | None): Target time in nanoseconds, passed
+                to the local position cap.
 
         Returns:
-            bool: ``True`` when the arm part was written, ``False`` when the
-            command was dropped.
+            ArmCommand | None: Command to publish, or ``None`` when it is
+            dropped.
+
+        Raises:
+            ValueError: If the command asks for EE or MIT mode.
         """
         if command is None:
-            return False
+            return None
         mode = self._ARM_MODE_TABLE.get(command.ctrl_mode)
         if mode is None:
             self._logger.logw(
                 f"[arm.{self._name}/unsupported_mode] arm command dropped: "
                 f"ctrl_mode={command.ctrl_mode!r} not in _ARM_MODE_TABLE")
-            return False
+            return None
         arm_params = self.__params["arm"]
 
-        msg_arm_ctrl = self.__ctrl_msg.manip_ctrl.arm_ctrl
-        msg_arm_ctrl.ctrl_mode = mode
+        if mode == HexRosRoboArmCtrl.CTRL_MODE_JNT:
+            # original pos handling, kept for reference
+            if arm_params["ctrl_mod"] == "jnt":
+                pos = None
+                if command.pos is not None:
+                    pos = np.asarray(command.pos, dtype=float).ravel()
+                return ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=pos)
+
+            # pos mode uses MIT interpolation locally instead of sending
+            # the raw target and letting the driver ramp
+            if arm_params["ctrl_mod"] == "mit":
+                pos = None
+                dof = 0
+                if command.pos is not None:
+                    pos = self.__interpolate_mit_pos(
+                        command_pos=np.asarray(
+                            command.pos, dtype=float).ravel(),
+                        target_time_ns=target_time_ns,
+                    )
+                    if pos is None:
+                        self._logger.logw(
+                            f"[arm.{self._name}"
+                            "/mit_no_start] arm command dropped: "
+                            "no measured state to ramp from")
+                        return None
+                    dof = len(pos)
+                vel = (
+                    np.asarray(command.vel, dtype=float).ravel()
+                    if command.vel is not None
+                    else np.zeros(dof, dtype=float) if dof > 0 else None)
+                eff = (
+                    np.asarray(command.eff, dtype=float).ravel()
+                    if command.eff is not None
+                    else np.zeros(dof, dtype=float) if dof > 0 else None)
+                kp = (
+                    np.asarray(command.kp, dtype=float).ravel()
+                    if command.kp is not None else arm_params["kp"])
+                kd = (
+                    np.asarray(command.kd, dtype=float).ravel()
+                    if command.kd is not None else arm_params["kd"])
+                return ArmCommand(
+                    ctrl_mode=ARM_CTRL_MODES[2],
+                    pos=pos,
+                    vel=vel,
+                    eff=eff,
+                    kp=kp,
+                    kd=kd,
+                )
+            return ArmCommand(ctrl_mode=ARM_CTRL_MODES[0])
+
+        if mode == HexRosRoboArmCtrl.CTRL_MODE_EE:
+            raise ValueError(
+                f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
+        raise ValueError(
+            f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
+
+    def __resolve_grip_ctrl(
+        self,
+        command: GripCommand | None,
+    ) -> GripCommand | None:
+        """Resolve one gripper command without writing a ROS message.
+
+        Args:
+            command (GripCommand | None): Gripper command from the caller.
+
+        Returns:
+            GripCommand | None: Command to publish, or ``None`` for an idle
+            gripper.
+
+        Raises:
+            ValueError: If the command asks for effort mode.
+        """
+        if command is None:
+            return None
+        if command.ctrl_mode == GRIP_CTRL_MODES[1]:
+            raise ValueError(
+                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
+        mode = self._GRIP_MODE_TABLE.get(command.ctrl_mode)
+        if mode is None:
+            self._logger.logw(
+                f"[grip.{self._name}/unsupported_mode] grip command dropped: "
+                f"ctrl_mode={command.ctrl_mode!r} not in _GRIP_MODE_TABLE")
+            return None
+        if mode == HexRosRoboGripCtrl.CTRL_MODE_TAU:
+            raise ValueError(
+                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
+        pos = None
+        if command.pos is not None:
+            pos = np.asarray([
+                self.__denormalize_grip_position(normalized_position=val)
+                for val in np.asarray(command.pos, dtype=float).ravel()
+            ], dtype=float)
+        return GripCommand(ctrl_mode=GRIP_CTRL_MODES[0], pos=pos)
+
+    def __publish_ctrl(
+        self,
+        msg: HexRosRoboManipCtrlStamped,
+        arm_command: ArmCommand,
+        grip_command: GripCommand | None,
+        target_time_ns: int | None,
+    ) -> None:
+        """Write resolved commands into the ROS message and publish it.
+
+        Limits and gravity come from the device table, not from the command.
+
+        Args:
+            msg (HexRosRoboManipCtrlStamped): Message reused across ticks.
+            arm_command (ArmCommand): Resolved arm command.
+            grip_command (GripCommand | None): Resolved gripper command, or
+                ``None`` for an idle gripper.
+            target_time_ns (int | None): Header stamp in nanoseconds.
+        """
+        if target_time_ns is not None:
+            msg.header.stamp.sec = int(target_time_ns // time_util.NS_PER_SEC)
+            msg.header.stamp.nanosec = int(
+                target_time_ns % time_util.NS_PER_SEC)
+        else:
+            msg.header.stamp.sec = 0
+            msg.header.stamp.nanosec = 0
+        arm_params = self.__params["arm"]
+        msg_arm_ctrl = msg.manip_ctrl.arm_ctrl
+        msg_arm_ctrl.ctrl_mode = self._ARM_MODE_TABLE[arm_command.ctrl_mode]
         msg_arm_ctrl.jnt.lim_vel = array.array("d", [arm_params["lim_vel"]])
         msg_arm_ctrl.jnt.lim_acc = array.array("d", [arm_params["lim_acc"]])
-        msg_arm_ctrl.jnt.pos = array.array("d")
-        msg_arm_ctrl.jnt.vel = array.array("d")
-        msg_arm_ctrl.jnt.eff = array.array("d")
-        msg_arm_ctrl.jnt.kp = array.array("d")
-        msg_arm_ctrl.jnt.kd = array.array("d")
+        msg_arm_ctrl.jnt.pos = self.__as_array(arm_command.pos)
+        msg_arm_ctrl.jnt.vel = self.__as_array(arm_command.vel)
+        msg_arm_ctrl.jnt.eff = self.__as_array(arm_command.eff)
+        msg_arm_ctrl.jnt.kp = self.__as_array(arm_command.kp)
+        msg_arm_ctrl.jnt.kd = self.__as_array(arm_command.kd)
         msg_arm_ctrl.pose.position.x = 0.0
         msg_arm_ctrl.pose.position.y = 0.0
         msg_arm_ctrl.pose.position.z = 0.0
@@ -403,75 +491,41 @@ class HexArmDevice(RosDeviceBase):
         msg_arm_ctrl.grav.y = float(grav[1])
         msg_arm_ctrl.grav.z = float(grav[2])
 
-        if mode == HexRosRoboArmCtrl.CTRL_MODE_JNT:
-            # original pos handling, kept for reference
-            if (arm_params["ctrl_mod"] == "jnt"
-                    and command.pos is not None):
-                pos_arr = np.asarray(command.pos, dtype=float).ravel()
-                msg_arm_ctrl.jnt.pos = np.asarray(
-                    pos_arr, dtype=float).ravel().tolist()
+        msg_grip_ctrl = msg.manip_ctrl.grip_ctrl
+        msg_grip_ctrl.jnt.pos = array.array("d")
+        msg_grip_ctrl.jnt.eff = array.array("d")
+        msg_grip_ctrl.jnt.lim_vel = array.array("d")
+        if grip_command is None:
+            msg_grip_ctrl.ctrl_mode = HexRosRoboGripCtrl.CTRL_MODE_NONE
+        else:
+            grip_params = self.__params["grip"]
+            msg_grip_ctrl.ctrl_mode = self._GRIP_MODE_TABLE[
+                grip_command.ctrl_mode]
+            msg_grip_ctrl.jnt.lim_vel = array.array(
+                "d", [grip_params["lim_vel"]])
+            msg_grip_ctrl.jnt.eff = array.array("d", [grip_params["lim_eff"]])
+            msg_grip_ctrl.jnt.pos = self.__as_array(grip_command.pos)
+        self.__publisher.publish(msg)
 
-            # pos mode uses MIT interpolation locally instead of sending
-            # the raw target and letting the driver ramp
-            if arm_params["ctrl_mod"] == "mit":
-                msg_arm_ctrl.ctrl_mode = HexRosRoboArmCtrl.CTRL_MODE_MIT
-                dof = 0
-                if command.pos is not None:
-                    pos_arr = np.asarray(command.pos, dtype=float).ravel()
-                    pos = self.__interpolate_mit_pos(
-                        command_pos=pos_arr,
-                        target_time_ns=target_time_ns,
-                        curr_pos=curr_pos,
-                    )
-                    if pos is None:
-                        self._logger.logw(
-                            f"[arm.{self._name}"
-                            "/mit_no_start] arm command dropped: "
-                            "no measured state to ramp from")
-                        return False
+    @staticmethod
+    def __as_array(values) -> array.array:
+        """Return one ROS numeric field, empty when the value is absent.
 
-                    msg_arm_ctrl.jnt.pos = array.array("d", pos)
-                    dof = len(pos)
-                if command.vel is not None:
-                    msg_arm_ctrl.jnt.vel = array.array(
-                        "d",
-                        np.asarray(command.vel, dtype=float).ravel().tolist())
-                elif dof > 0:
-                    msg_arm_ctrl.jnt.vel = array.array("d", [0.0] * dof)
-                if command.eff is not None:
-                    msg_arm_ctrl.jnt.eff = array.array(
-                        "d",
-                        np.asarray(command.eff, dtype=float).ravel().tolist())
-                elif dof > 0:
-                    msg_arm_ctrl.jnt.eff = array.array("d", [0.0] * dof)
-                kp = (
-                    np.asarray(command.kp, dtype=float).ravel().tolist()
-                    if command.kp is not None else arm_params["kp"]
-                )
-                kd = (
-                    np.asarray(command.kd, dtype=float).ravel().tolist()
-                    if command.kd is not None else arm_params["kd"]
-                )
-                if kp is not None:
-                    msg_arm_ctrl.jnt.kp = array.array("d", kp)
-                if kd is not None:
-                    msg_arm_ctrl.jnt.kd = array.array("d", kd)
+        Args:
+            values: Numbers to publish, or ``None``.
 
-
-        elif mode == HexRosRoboArmCtrl.CTRL_MODE_EE:
-            raise ValueError(
-                f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
-        elif mode == HexRosRoboArmCtrl.CTRL_MODE_MIT:
-            raise ValueError(
-                f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
-
-        return True
+        Returns:
+            array.array: Double array for a ROS numeric field.
+        """
+        if values is None:
+            return array.array("d")
+        return array.array(
+            "d", np.asarray(values, dtype=float).ravel().tolist())
 
     def __interpolate_mit_pos(
         self,
         command_pos: np.ndarray,
         target_time_ns: int | None,
-        curr_pos: np.ndarray | None,
     ) -> list[float] | None:
         """Cap the command against the measured position of this tick.
 
@@ -487,11 +541,12 @@ class HexArmDevice(RosDeviceBase):
             list[float] | None: Position to publish, or ``None`` when no
             measured state is known, which drops the command.
         """
-        if curr_pos is None:
+        measured = self.__curr_pos()
+        if measured is None:
             return None
         limited = self.__limit_mit_pos(
             blended=command_pos,
-            curr_pos=curr_pos,
+            measured_pos=measured,
         )
 
         return limited.ravel().tolist()
@@ -499,7 +554,7 @@ class HexArmDevice(RosDeviceBase):
     def __limit_mit_pos(
         self,
         blended: np.ndarray,
-        curr_pos: np.ndarray,
+        measured_pos: np.ndarray,
     ) -> np.ndarray:
         """Cap how far a command may sit from the measured position.
 
@@ -508,78 +563,35 @@ class HexArmDevice(RosDeviceBase):
 
         Args:
             blended (np.ndarray): Position the blend asks for.
-            curr_pos (np.ndarray): Joint position used as the limit origin.
+            measured_pos (np.ndarray): Newest measured joint positions.
 
         Returns:
             np.ndarray: Position to send, at most ``err_limit`` away from
-            ``curr_pos``.
+            ``measured_pos``.
         """
         
         return pos_lim(
             target=blended,
-            curr=curr_pos,
+            curr=measured_pos,
             threshold=self.__params["arm"]["err_limit"],
         )
-
-    def __build_grip_ctrl(
-        self,
-        command: GripCommand | None,
-    ) -> None:
-        """Write the gripper part of the command into the held message.
-
-        The fields depend on the mode of the command, and the message is kept
-        between ticks, so every field is cleared first; a position left from
-        the previous tick would otherwise stay in a command that only asks for
-        an effort.
-
-        Args:
-            command (GripCommand | None): Gripper command to write, ``None``
-                to publish an idle gripper.
-        """
-        msg_grip_ctrl = self.__ctrl_msg.manip_ctrl.grip_ctrl
-        msg_grip_ctrl.jnt.pos = array.array("d")
-        msg_grip_ctrl.jnt.eff = array.array("d")
-        msg_grip_ctrl.jnt.lim_vel = array.array("d")
-        if command is None:
-            msg_grip_ctrl.ctrl_mode = HexRosRoboGripCtrl.CTRL_MODE_NONE
-            return
-        if command.ctrl_mode == GRIP_CTRL_MODES[1]:
-            raise ValueError(
-                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
-        mode = self._GRIP_MODE_TABLE.get(command.ctrl_mode)
-        if mode is None:
-            self._logger.logw(
-                f"[grip.{self._name}/unsupported_mode] grip command dropped: "
-                f"ctrl_mode={command.ctrl_mode!r} not in _GRIP_MODE_TABLE")
-            msg_grip_ctrl.ctrl_mode = HexRosRoboGripCtrl.CTRL_MODE_NONE
-            return
-        grip_params = self.__params["grip"]
-        msg_grip_ctrl.ctrl_mode = mode
-        msg_grip_ctrl.jnt.lim_vel = array.array("d", [grip_params["lim_vel"]])
-        if mode == HexRosRoboGripCtrl.CTRL_MODE_JNT:
-            msg_grip_ctrl.jnt.eff = array.array("d", [grip_params["lim_eff"]])
-            if command.pos is not None:
-                msg_grip_ctrl.jnt.pos = array.array("d", [
-                    self.__denormalize_grip_position(normalized_position=val)
-                    for val in np.asarray(command.pos, dtype=float).ravel()
-                ])
-        elif mode == HexRosRoboGripCtrl.CTRL_MODE_TAU:
-            raise ValueError(
-                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
 
     def __to_arm_observation(
         self,
         frame: Any,
+        stamp_ns: int,
     ) -> ArmObservation:
         """Convert one decoded bridge frame into an ArmObservation.
 
         Args:
             frame (Any): Latest frame from ``ArmTopicBridge``. Arrays are
                 already detached from the ROS message.
+            stamp_ns (int): Stamp of that frame.
 
         Returns:
             ArmObservation: Data layer observation.
         """
+
         arm_state = ArmState(
             arm_pos=frame.arm_pos,
             arm_vel=frame.arm_vel,
@@ -592,7 +604,7 @@ class HexArmDevice(RosDeviceBase):
             grip_eff=frame.grip_eff,
         )
         return ArmObservation(
-            stamp_ns=int(frame.stamp_ns),
+            stamp_ns=stamp_ns,
             arm_state=arm_state,
             grip_state=grip_state,
         )
@@ -640,18 +652,17 @@ class HexArmDevice(RosDeviceBase):
             return None
         return np.asarray(goal, dtype=np.float64).ravel()
 
-    def __measured_pos(self) -> np.ndarray | None:
-        """Return the newest measured joint positions.
+    def __curr_pos(self) -> np.ndarray | None:
+        """Return the joint position used as the current state.
 
         Returns:
             np.ndarray | None: Joint positions in radians, ``None`` before the
             first state message.
         """
-        states = self.__get_last_states()
-        if states is None:
+        states = self.__last_states
+        if states is None or states.arm_state is None:
             return None
-        _stamp_ns, frame = states
-        return np.asarray(frame.arm_pos, dtype=np.float64).ravel().copy()
+        return states.arm_state.arm_pos.copy()
 
     def __get_last_states(self) -> tuple[int, Any] | None:
         """Return the newest bridge sample as ``(stamp_ns, frame)``.
