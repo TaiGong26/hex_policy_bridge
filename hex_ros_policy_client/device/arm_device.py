@@ -673,10 +673,10 @@ class HexArmDevice(RosDeviceBase):
             np.ndarray | None: Joint positions in radians, ``None`` before the
             first state message.
         """
-        observation = self.__last_states
-        if observation is None or observation.arm_state is None:
+        states = self.__last_states
+        if states is None or states.arm_state is None:
             return None
-        return observation.arm_state.arm_pos.copy()
+        return states.arm_state.arm_pos.copy()
 
     @staticmethod
     def __stamp_ns(stamp: Any) -> int:
