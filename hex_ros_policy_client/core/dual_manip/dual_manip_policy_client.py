@@ -275,6 +275,12 @@ class DualManipPolicyClient:
         self.__flags["shutdown_done"] = True
 
         self.__end_recording()
+        recorder = self.__recorder
+        if recorder is not None:
+            try:
+                recorder.close()
+            except Exception as error:  # noqa: BLE001
+                self.__logger.logw(f"csv recorder shutdown failed: {error}")
         try:
             self.__robot.stop()
         except Exception as error:  # noqa: BLE001
@@ -690,20 +696,20 @@ class DualManipPolicyClient:
         recorder = self.__recorder
         if recorder is None:
             return
-        recorder.begin_segment()
+        recorder.begin_episode()
         self.__logger.logi(
-            f"csv recorder started: {recorder.segment_directory}")
+            f"csv recorder started: {recorder.episode_directory}")
 
     def __end_recording(self) -> None:
         """Close the current task folder when leaving RUNNING."""
         recorder = self.__recorder
         if recorder is None:
             return
-        counts = recorder.end_segment()
+        counts = recorder.end_episode()
         if not counts:
             return
         self.__logger.logi(
-            f"csv recorder stopped: {recorder.segment_directory} {counts}")
+            f"csv recorder stopped: {recorder.episode_directory} {counts}")
 
     def __write_action(self, chunk: dict) -> None:
         """Record one decoded chunk when recording is on.
