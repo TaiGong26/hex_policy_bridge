@@ -128,6 +128,16 @@ class RosDeviceBase(ABC):
 
 
     def __create_subscribers(self, ros_cfg: dict, namespace: str) -> None:
+        """Create every subscription declared in ``ros_cfg``.
+
+        Args:
+            ros_cfg (dict): Contents of ``ros_cfg`` of one device.
+            namespace (str): Namespace joined to each relative topic.
+
+        Raises:
+            ValueError: If the subscriber table is malformed or declares an
+                unknown key.
+        """
         entries = self._resolve_entries(
             ros_cfg=ros_cfg, table=self._SUBSCRIBER_TABLE,
             specs=self.SUBSCRIBER_SPECS,
@@ -142,6 +152,16 @@ class RosDeviceBase(ABC):
             )
 
     def __create_publishers(self, ros_cfg: dict, namespace: str) -> None:
+        """Create every publisher declared in ``ros_cfg``.
+
+        Args:
+            ros_cfg (dict): Contents of ``ros_cfg`` of one device.
+            namespace (str): Namespace joined to each relative topic.
+
+        Raises:
+            ValueError: If the publisher table is malformed or declares an
+                unknown key.
+        """
         entries = self._resolve_entries(
             ros_cfg=ros_cfg, 
             table=self._PUBLISHER_TABLE,

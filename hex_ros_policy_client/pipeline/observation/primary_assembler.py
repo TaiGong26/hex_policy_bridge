@@ -65,9 +65,10 @@ class PrimaryAssembler(BaseAssembler):
         """Assemble the frame anchored to the primary camera's instant.
 
         Uses the newest primary camera frame as the instant. Every other
-        camera is taken from the sample that brackets that instant, and must
-        sit within ``camera_sync_tolerance_ns`` of it. Arm states are
-        interpolated from their own queues.
+        camera is taken from the sample at or before that instant, or the
+        earliest newer one when none precedes it, and must sit within
+        ``camera_sync_tolerance_ns`` of it. Arm states are interpolated from
+        their own queues.
 
         Returns:
             DeviceObservationFrame | None: Frame stamped at the primary

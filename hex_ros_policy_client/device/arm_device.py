@@ -126,7 +126,8 @@ class HexArmDevice(RosDeviceBase):
                 in nanoseconds; defaults to ``time.time_ns``.
 
         Raises:
-            ValueError: If required base configuration is invalid.
+            ValueError: If ``ctrl_mod`` is not ``mit`` or ``jnt``, or if the
+                base class rejects the device entry.
         """
         arm_cfg = params.get("arm_cfg", {})
         grip_cfg = params.get("grip_cfg", {})
@@ -268,9 +269,12 @@ class HexArmDevice(RosDeviceBase):
         publishes one ``HexRosRoboManipCtrlStamped`` message.
 
         Args:
-            arm_command (ArmCommand): Arm joint or Cartesian target.
-            grip_command (GripCommand | None): Gripper position or effort.
-            target_time_ns (int | None): Target time in nanoseconds.
+            arm_command (ArmCommand): Arm joint or Cartesian target; must not
+                be ``None``.
+            grip_command (GripCommand | None): Gripper position or effort;
+                ``None`` sends an idle gripper.
+            target_time_ns (int | None): Target time in nanoseconds; ``None``
+                sends a zero header stamp.
 
         Raises:
             ValueError: If ``arm_command`` is None.
@@ -312,17 +316,19 @@ class HexArmDevice(RosDeviceBase):
     ) -> bool:
         """Send the stable pose as a ramp of the given duration.
 
-        The pose is re-sent on every call with a horizon that starts now, so
-        the driver keeps ramping towards one fixed goal and this device keeps
-        no per segment state.
+        The first call fixes a deadline ``now + duration_ns`` and every call
+        re-sends the stable pose towards it; the deadline is cleared once the
+        arm arrives.
 
         Args:
             duration_ns (int): Length of the ramp, in nanoseconds.
-            arrive_threshold (float): Largest per joint distance to the stable
-                pose that still counts as arrived, in radians.
+            arrive_threshold (float): Joint-space Euclidean distance to the
+                stable pose below which the arm counts as arrived, in
+                radians.
 
         Returns:
-            bool: ``True`` when every joint is within ``arrive_threshold``.
+            bool: ``True`` when the joint-space distance is below
+            ``arrive_threshold``.
         """
         goal_pos = self.__stable_pos()
         if goal_pos is None:
@@ -378,7 +384,8 @@ class HexArmDevice(RosDeviceBase):
 
         Args:
             command (ArmCommand | None): Arm command to write.
-            target_time_ns (int | None): Target time in nanoseconds for MIT.
+            target_time_ns (int | None): Target time in nanoseconds; unused
+                by the built message.
 
         Returns:
             bool: ``True`` when the arm part was written, ``False`` when the
@@ -530,10 +537,8 @@ class HexArmDevice(RosDeviceBase):
     ) -> list[float] | None:
         """Cap the command against the measured position of this tick.
 
-        The increment is limited to ``err_limit``, relaxed by ``lim_vel``
-        once the measurement is old enough that a larger step is
-        legitimate, so the command never leads the arm by more than the arm
-        can follow.
+        The increment is limited by ``__limit_mit_pos`` to ``err_limit``, so
+        the command never leads the arm by more than that cap allows.
 
         Args:
             command_pos (np.ndarray): Target position of this step.
@@ -553,7 +558,6 @@ class HexArmDevice(RosDeviceBase):
             measured_pos=np.asarray(
                 measured_message.manip_state.arm_state.jnt.position,
                 dtype=float).ravel(),
-            travel_ns=self._now_fn() - measured_stamp_ns,
         )
 
         return limited.ravel().tolist()
@@ -562,28 +566,21 @@ class HexArmDevice(RosDeviceBase):
         self,
         blended: np.ndarray,
         measured_pos: np.ndarray,
-        travel_ns: int,
     ) -> np.ndarray:
         """Cap how far a command may sit from the measured position.
 
-        The cap is the validated constant, relaxed by ``lim_vel`` once the
-        measurement is old enough that a larger step is legitimate. It never
-        drops below the constant, so the stiffness of MIT mode is kept.
+        The allowed increment is the arm parameter ``err_limit``; a larger
+        distance is scaled down to that limit.
 
         Args:
             blended (np.ndarray): Position the blend asks for.
             measured_pos (np.ndarray): Newest measured joint positions.
-            travel_ns (int): Time since that measurement, in nanoseconds.
 
         Returns:
             np.ndarray: Position to send, at most ``err_limit`` away from
             ``measured_pos``.
         """
-        err_limit = max(
-            self.__params["arm"]["err_limit"],
-            self.__params["arm"]["lim_vel"]
-            * max(travel_ns, 0) / time_util.NS_PER_SEC,
-        )
+        
         return pos_lim(
             target=blended,
             curr=measured_pos,
@@ -692,21 +689,23 @@ class HexArmDevice(RosDeviceBase):
         """Denormalise a [-1.0, 1.0] gripper target to physical joint position.
 
         A normalized value of 1.0 denotes fully closed, corresponding to the
-        upper limit of ``grip_limit`` (grip_limit[1]), while -1.0 denotes
-        fully open at the lower limit (grip_limit[0]).
+        upper limit of ``lim_pos`` (``lim_pos[1]``), while -1.0 denotes fully
+        open at the lower limit (``lim_pos[0]``).
 
         Args:
             normalized_position (float): Target value in ``[-1.0, 1.0]``.
 
         Returns:
-            float: Physical position within ``grip_limit``.
+            float: Physical position within ``lim_pos``.
         """
         low, high = self.__params["grip"]["lim_pos"]
         clipped = min(
             max(normalized_position, self._GRIP_NORM_RANGE[0]),
             self._GRIP_NORM_RANGE[1],
         )
-        span = (clipped - self._GRIP_NORM_RANGE[0]) / (
+        span = (
+            clipped - self._GRIP_NORM_RANGE[0]
+                ) / (
             self._GRIP_NORM_RANGE[1] - self._GRIP_NORM_RANGE[0]
         )
         return low + span * (high - low)
@@ -744,7 +743,7 @@ class HexArmDevice(RosDeviceBase):
         """Turn a ROS header stamp into integer nanoseconds.
 
         Args:
-            stamp: ``builtin_interfaces/Time`` structure.
+            stamp (Any): ``builtin_interfaces/Time`` structure.
 
         Returns:
             int: Time in nanoseconds.

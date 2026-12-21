@@ -72,7 +72,11 @@ class ActionBase(ABC):
     """
 
     def __init__(self, params: ActionParam) -> None:
-        """Initialize the reference buffer."""
+        """Initialize the reference buffer.
+
+        Args:
+            params (ActionParam): Parameters of the action pipeline.
+        """
         self._now_ns_fn = params.now_fn
         self._logger = params.logger
         self.__state_match_tolerance_ns = int(params.state_match_tolerance_ns)
@@ -80,7 +84,12 @@ class ActionBase(ABC):
         self.__anchors: list[tuple[int, dict]] = []
 
     def push_obs(self, observation: DeviceObservationFrame) -> None:
-        """Capture one observation frame as a temporal reference."""
+        """Capture one observation frame as a temporal reference.
+
+        Args:
+            observation (DeviceObservationFrame): Frame stamped with the
+                assembly instant; arm and gripper values are copied out of it.
+        """
         stamp_ns = observation.get("stamp_ns")
 
         if stamp_ns is None:
@@ -120,7 +129,18 @@ class ActionBase(ABC):
             self.__anchors = self.__anchors[-self.__anchor_capacity:]
 
     def _match_reference_state(self, query_ns: int, ctrl_mode: str) -> dict | None:
-        """Retrieve the reference state nearest to the query time."""
+        """Retrieve the reference state nearest to the query time.
+
+        Args:
+            query_ns (int): Chunk stamp to match, in nanoseconds.
+            ctrl_mode (str): Arm control mode whose reference values are
+                returned.
+
+        Returns:
+            dict | None: ``arm`` and ``grip`` reference values deep copied
+            out of the nearest anchor, or ``None`` when no anchor lies within
+            ``state_match_tolerance_ns``.
+        """
         if not self.__anchors:
             self._logger.logw(
                 f"[chunk.anchor/empty] dropped: no reference for {query_ns}")

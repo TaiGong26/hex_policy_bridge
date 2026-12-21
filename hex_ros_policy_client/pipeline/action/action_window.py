@@ -32,7 +32,7 @@ DEFAULT_QUEUE_CAPACITY = 50
 DEFAULT_WINDOW_STEPS = (1.0, 1.0)
 
 # Class of the command of each group; the group names are also the fields of
-# the ``ControlIntent`` the query assembles, so the two cannot drift apart.
+# the ``ControlIntent`` the window assembles, so the two cannot drift apart.
 _COMMANDS = {"arm": ArmCommand, "grip": GripCommand}
 
 _GROUPS = tuple(_COMMANDS)
@@ -44,11 +44,11 @@ class ActionWindowParam(ActionParam):
 
     Attributes:
         window_steps (tuple[float, float]): How far the window reaches around
-            the query instant, as multiples of one step, ``(past, future)``;
-            neither one may be negative, and both ends are closed. The two
-            reaches trade smoothness against sharpness: a bigger one blends
-            more points and smooths the motion, a smaller one follows the
-            newest point more sharply.
+            the query instant, as multiples of half a step, ``(past,
+            future)``; neither one may be negative, and both ends are closed.
+            The two reaches trade smoothness against sharpness: a bigger one
+            blends more points and smooths the motion, a smaller one follows
+            the newest point more sharply.
         queue_capacity (int): How many resolved points are kept; the oldest
             one leaves first.
         decay (float): Weight of the newer samples of one device; zero
@@ -106,7 +106,11 @@ class ActionWindow(ActionBase):
     """
 
     def __init__(self, params: ActionWindowParam) -> None:
-        """Initialize the window state and the setpoint buffer."""
+        """Initialize the window state and the setpoint buffer.
+
+        Args:
+            params (ActionWindowParam): Parameters of the action window.
+        """
         super().__init__(params=params)
         self.__params = params
         self.__setpoint_buffer: list[_Setpoint] = []
@@ -114,7 +118,15 @@ class ActionWindow(ActionBase):
         self.__last_query_ns = 0
 
     def push_chunk(self, chunk: dict) -> bool:
-        """Ingest a new action chunk into the setpoint buffer."""
+        """Ingest a new action chunk into the setpoint buffer.
+
+        Args:
+            chunk (dict): Decoded chunk from the middleware.
+
+        Returns:
+            bool: ``True`` when the chunk was stored, ``False`` when it was
+            dropped.
+        """
         try:
             points = self.__chunk_to_points(chunk=chunk)
             self.__enqueue_setpoints(points=points)
@@ -166,7 +178,15 @@ class ActionWindow(ActionBase):
     def __gather_samples(
             self,
             points: list[_Setpoint]) -> dict[str, dict[str, list[np.ndarray]]]:
-        """Collect raw values into per-device sample lists with deep copies."""
+        """Collect raw values into per-device sample lists with deep copies.
+
+        Args:
+            points (list[_Setpoint]): Setpoints inside the current window.
+
+        Returns:
+            dict[str, dict[str, list[np.ndarray]]]: Group name to device name
+            to the values of every point, oldest point first.
+        """
         grouped = {group: {} for group in _COMMANDS}
         for point in points:
             for group, group_ctrl in point.control.items():
@@ -181,7 +201,16 @@ class ActionWindow(ActionBase):
             self,
             samples: dict[str, dict[str, list[np.ndarray]]],
     ) -> dict[str, dict[str, np.ndarray]]:
-        """Weight-average the samples of each device."""
+        """Weight-average the samples of each device.
+
+        Args:
+            samples (dict[str, dict[str, list[np.ndarray]]]): Group name to
+                device name to its samples.
+
+        Returns:
+            dict[str, dict[str, np.ndarray]]: Group name to device name to
+            the weighted average.
+        """
         return {
             group: {
                 name: weight_recency(device_samples, weight=self.__params.decay)
@@ -195,7 +224,17 @@ class ActionWindow(ActionBase):
         blended: dict[str, dict[str, np.ndarray]],
         stamp_ns: int | None = None,
     ) -> ControlIntent:
-        """Convert blended values into specific control commands."""
+        """Convert blended values into specific control commands.
+
+        Args:
+            blended (dict[str, dict[str, np.ndarray]]): Group name to device
+                name to the weighted average.
+            stamp_ns (int | None): Target time of the intent in nanoseconds;
+                ``None`` leaves the intent without a stamp.
+
+        Returns:
+            ControlIntent: Arm and gripper commands keyed by device name.
+        """
         return ControlIntent(
             stamp_ns=stamp_ns,
             **{
@@ -221,7 +260,7 @@ class ActionWindow(ActionBase):
             chunk (dict): Chunk as delivered by the middleware.
 
         Returns:
-            list[_Point]: One point per step, oldest first.
+            list[_Setpoint]: One point per step, oldest first.
 
         Raises:
             ValueError: If a required key is missing, if a mode is unsupported,
@@ -292,9 +331,9 @@ class ActionWindow(ActionBase):
             its matrix of shape ``(steps, width)``.
 
         Raises:
-            ValueError: If a group is not a mapping or is empty, if a device
-                has no reference of the right width, if a matrix is empty or
-                not two dimensional, or if a value is not finite.
+            ValueError: If a group is missing, not a mapping or empty, if a
+                device has no reference of the right width, if a matrix is
+                empty or not two dimensional, or if a value is not finite.
         """
         matrices: dict[str, dict[str, np.ndarray]] = {}
         for group in _GROUPS:
@@ -334,7 +373,18 @@ class ActionWindow(ActionBase):
             step_ns: int,
             matrices: dict[str, dict[str, np.ndarray]],
     ) -> list[_Setpoint]:
-        """Cut the resolved matrices into one setpoint per step."""
+        """Cut the resolved matrices into one setpoint per step.
+
+        Args:
+            stamp_ns (int): Chunk stamp of the first point, in nanoseconds.
+            step_ns (int): Time between two points, in nanoseconds.
+            matrices (dict[str, dict[str, np.ndarray]]): Group name to device
+                name to absolute matrices of shape ``(steps, width)``.
+
+        Returns:
+            list[_Setpoint]: Setpoints in step order, one per row up to the
+            longest matrix.
+        """
         active_devices = [
             (group, name, matrix)
             for group in _GROUPS
@@ -354,7 +404,16 @@ class ActionWindow(ActionBase):
         return points
 
     def __latch_step(self, declared_ms: int | None) -> int | None:
-        """Latch the step of the first chunk and return the one to use."""
+        """Latch the step of the first chunk and return the one to use.
+
+        Args:
+            declared_ms (int | None): Step interval declared by the chunk, in
+                milliseconds.
+
+        Returns:
+            int | None: Latched step in nanoseconds, or ``None`` when the
+            interval is not positive.
+        """
         if not declared_ms or int(declared_ms) <= 0:
             self._logger.logw(
                 f"[chunk.push/step_missing] dropped: invalid ms={declared_ms!r}")
@@ -375,7 +434,11 @@ class ActionWindow(ActionBase):
         return self.__latched_step_ns
 
     def __enqueue_setpoints(self, points: list[_Setpoint]) -> None:
-        """Store the setpoints of one chunk in time order."""
+        """Store the setpoints of one chunk in time order.
+
+        Args:
+            points (list[_Setpoint]): Setpoints resolved from one chunk.
+        """
         if not points:
             return
 
@@ -387,7 +450,15 @@ class ActionWindow(ActionBase):
             self.__setpoint_buffer = self.__setpoint_buffer[-limit:]
 
     def __points_in_window(self, now_ns: int) -> list[_Setpoint]:
-        """Return the stored setpoints inside the window of this instant."""
+        """Return the stored setpoints inside the window of this instant.
+
+        Args:
+            now_ns (int): Query instant in nanoseconds.
+
+        Returns:
+            list[_Setpoint]: Stored setpoints inside the closed window,
+            oldest first; empty when none falls inside it.
+        """
         start_ns, end_ns = self.__window_edges(now_ns=now_ns)
         stamps = [point.t_ns for point in self.__setpoint_buffer]
         first = bisect_left(stamps, start_ns)

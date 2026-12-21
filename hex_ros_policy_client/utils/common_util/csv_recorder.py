@@ -401,17 +401,30 @@ class CsvRecorder:
 
     @property
     def directory(self) -> Path:
-        """Return the timestamp directory of this node start."""
+        """Return the timestamp directory of this node start.
+
+        Returns:
+            Path: Root directory of this node start.
+        """
         return self.__directory
 
     @property
     def segment(self) -> int:
-        """Return how many RUNNING segments have been opened."""
+        """Return how many RUNNING segments have been opened.
+
+        Returns:
+            int: Number of opened task segments.
+        """
         return self.__segment
 
     @property
     def segment_directory(self) -> Path | None:
-        """Return the current task directory, or None before a segment."""
+        """Return the current task directory, or None before a segment.
+
+        Returns:
+            Path | None: Directory of the current task segment, or ``None``
+            before the first segment was opened.
+        """
         if not self.__segment:
             return None
         return self.__directory / f"{self.__segment:04d}"
@@ -534,7 +547,7 @@ class CsvRecorder:
         frame: DeviceObservationFrame,
         inference_enabled: bool,
     ) -> None:
-        """Pack the published observation of one arm, without images.
+        """Pack the arm observations of one frame, without images.
 
         Args:
             frame (DeviceObservationFrame): Assembled observation.

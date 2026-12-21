@@ -36,12 +36,12 @@ class BiasAssembler(BaseAssembler):
 
     The instant comes from the injected clock, so it does not depend on when
     the observations arrived. A picture cannot be blended, so each one has to
-    sit within ``camera_sync_tolerance_ns`` of that instant; the arm positions and
-    the end effector are blended from the kept observations.
+    sit within ``camera_sync_tolerance_ns`` of that instant; the arm
+    positions and the end effector are blended from the kept observations.
     """
 
     def __init__(self, params: BiasAssemblerParam) -> None:
-        """Store the bias and the camera tolerance.
+        """Store the bias and the camera sync tolerance.
 
         Args:
             params (BiasAssemblerParam): Parameters of the assembler, already
@@ -55,9 +55,9 @@ class BiasAssembler(BaseAssembler):
         """Assemble the frame based on the current clock plus a bias.
 
         Uses ``now + bias_ns`` as the frame instant. Every camera is taken
-        from the sample that brackets that instant, and must sit within
-        ``camera_sync_tolerance_ns`` of it. Arm states are interpolated from
-        their own queues.
+        from the sample at or before that instant, or the earliest newer one
+        when none precedes it, and must sit within ``camera_sync_tolerance_ns``
+        of it. Arm states are interpolated from their own queues.
 
         Returns:
             DeviceObservationFrame | None: Frame stamped at the biased
@@ -68,7 +68,7 @@ class BiasAssembler(BaseAssembler):
 
         target_ns = self._now_ns_fn() + self.__bias_ns
         
-        ## camera 
+        # cameras
         cameras = {}
         for name in self._camera_queue:
             sample = self._camera_at(name=name, target_ns=target_ns)
@@ -89,7 +89,7 @@ class BiasAssembler(BaseAssembler):
             cameras[name] = copy.deepcopy(sample)
 
     
-        ## arms 
+        # arms
         arms = {}
         for name, queue in self._arm_queue.items():
             

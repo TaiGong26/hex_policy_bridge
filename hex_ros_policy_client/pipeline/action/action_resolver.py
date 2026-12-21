@@ -165,8 +165,8 @@ def resolve_absolute_targets(
             ``(dof,)``; required unless ``action_mode`` is ``abs``.
 
     Returns:
-        np.ndarray: Absolute values of shape ``(steps, dof)``; float64 for
-        every mode except ``abs``, which returns ``received`` unconverted.
+        np.ndarray: Absolute values of shape ``(steps, dof)`` as a float64
+        array for every mode.
 
     Raises:
         ValueError: If the pair is not in ``ACTION_RESOLVERS``, if a mode is

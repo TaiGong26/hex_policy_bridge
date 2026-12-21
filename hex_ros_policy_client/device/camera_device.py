@@ -49,7 +49,7 @@ class CameraDevice(RosDeviceBase):
         """Turn a ROS stamp into nanoseconds.
 
         Args:
-            stamp: ``builtin_interfaces/Time`` of one message header.
+            stamp (Any): ``builtin_interfaces/Time`` of one message header.
 
         Returns:
             int: Time in nanoseconds.

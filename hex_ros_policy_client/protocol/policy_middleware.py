@@ -21,8 +21,7 @@ from hex_util_zenoh.proto_util import (
 )
 
 class PolicyMiddleware:
-    """Transport of the three policy links over one session.
-    """
+    """Transport of the three policy links over one session."""
 
     def __init__(self,
                  observation_topic: str,
@@ -53,8 +52,7 @@ class PolicyMiddleware:
         self.__res_chunck: deque[Optional[dict]] = deque(maxlen=capacity)
 
     def start(self) -> None:
-        """Start the session and declare the endpoints of the three links.
-        """
+        """Start the session and declare the endpoints of the three links."""
         self.__mid_ware.start()
         self.__mid_ware.create_pub(self.__observation_topic)
         self.__mid_ware.create_pub(self.__inference_topic)
@@ -62,8 +60,7 @@ class PolicyMiddleware:
                                    self.__on_action_payload)
 
     def close(self) -> None:
-        """Close the session and release the endpoints.
-        """
+        """Close the session and release the endpoints."""
         self.__mid_ware.close()
 
     def pub_obs(self, frame: ObservationFrame) -> bool:

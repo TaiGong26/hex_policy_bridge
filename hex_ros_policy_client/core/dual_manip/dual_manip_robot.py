@@ -24,7 +24,7 @@ class DualManipRobot:
 
     Attributes:
         device_names (dict): Section name to the device names in table
-            order, ``None`` before start and after stop.
+            order, empty before start and after stop.
     """
     
     _SECTION_CAMERAS = "cameras"
@@ -245,8 +245,9 @@ class DualManipRobot:
 
         Args:
             duration_ns (int): Length of the ramp, in nanoseconds.
-            arrive_threshold (float): Largest per joint distance to the stable
-                pose that still counts as arrived, in radians.
+            arrive_threshold (float): Joint-space Euclidean distance to the
+                stable pose below which an arm counts as arrived, in
+                radians.
 
         Returns:
             bool: ``True`` once every arm reported the arrival.

@@ -43,7 +43,7 @@ class StateMachine:
 
     @property
     def state(self) -> str:
-        """Current state.
+        """Return the current state.
 
         Returns:
             str: State name.

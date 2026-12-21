@@ -29,6 +29,7 @@ _LETTERS = [chr(c) for c in range(ord('a'), ord('z') + 1)]
 
 
 class DataInterface(InterfaceBase):
+    """ROS 2 transport, clock and logger wrapper used by the node."""
 
     _DEFAULT_QOS_DEPTH = 10
     
@@ -42,6 +43,15 @@ class DataInterface(InterfaceBase):
     }
 
     def __init__(self, name: str = "unknown"):
+        """Create the ROS node and start its spin thread.
+
+        Args:
+            name (str): ROS node name.
+
+        Raises:
+            ValueError: If ``HEX_LOG_LEVEL`` is not one of the supported
+                severity names.
+        """
         super(DataInterface, self).__init__(name=name)
 
         ### ros node
@@ -138,15 +148,22 @@ class DataInterface(InterfaceBase):
 
 
     def __spin(self):
+        """Spin the node until the executor is shut down."""
         try:
             rclpy.spin(self.__node)
         except rclpy.executors.ExternalShutdownException:
             pass
 
     def ok(self):
+        """Report whether the ROS context is still running.
+
+        Returns:
+            bool: ``True`` while ``rclpy`` is active.
+        """
         return rclpy.ok()
 
     def shutdown(self):
+        """Destroy the node, shut down ROS and join the spin thread."""
         if self.__shutting_down:
             return
         self.__shutting_down = True
@@ -161,6 +178,7 @@ class DataInterface(InterfaceBase):
         self.__spin_thread.join()
 
     def sleep(self):
+        """Sleep until the next control tick of the ROS rate."""
         try:
             self.__rate.sleep()
         except rclpy.exceptions.ROSInterruptException:
@@ -179,7 +197,7 @@ class DataInterface(InterfaceBase):
 
     def get_nowstamp_ns(self) -> int:
         """Return the current clock of the node.
-        
+
         Returns:
             int: Current time in nanoseconds.
         """
@@ -193,9 +211,9 @@ class DataInterface(InterfaceBase):
         """Create one subscription.
 
         Args:
-            msg_type: Message type the subscription receives.
+            msg_type (Any): Message type the subscription receives.
             topic (str): Full topic name.
-            callback: Function called with every message.
+            callback (Any): Function called with every message.
 
         Returns:
             Any: Handle of the new subscription.
@@ -207,7 +225,7 @@ class DataInterface(InterfaceBase):
         """Create one publisher.
 
         Args:
-            msg_type: Message type the publisher sends.
+            msg_type (Any): Message type the publisher sends.
             topic (str): Full topic name.
 
         Returns:
@@ -220,11 +238,26 @@ class DataInterface(InterfaceBase):
     ### subscribers
     ####################
     def __keyboard_callback(self, msg: HexRosTeleopKeyboardStateStamped):
+        """Convert one keyboard message and append it to the queue.
+
+        Args:
+            msg (HexRosTeleopKeyboardStateStamped): Message from the keyboard
+                topic.
+        """
         self._keyboard_deque.append(self.__keyboard_msg_to_dc(msg))
 
     @staticmethod
     def __keyboard_msg_to_dc(
             msg: HexRosTeleopKeyboardStateStamped) -> HexDcTeleopKeyboardState:
+        """Convert one ROS keyboard message to its data-class form.
+
+        Args:
+            msg (HexRosTeleopKeyboardStateStamped): Message with one boolean
+                field per letter ``key_a`` .. ``key_z``.
+
+        Returns:
+            HexDcTeleopKeyboardState: Keyboard state with the same fields.
+        """
         kb = msg.keyboard_state
         kwargs = {
             f"key_{letter}": bool(getattr(kb, f"key_{letter}"))
@@ -244,18 +277,53 @@ class DataInterface(InterfaceBase):
         return _LoggerAdapter(self.__logger)
 
     def logd(self, msg, *args, **kwargs):
+        """Log one debug message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.debug(msg, *args, **kwargs)
 
     def logi(self, msg, *args, **kwargs):
+        """Log one info message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.info(msg, *args, **kwargs)
 
     def logw(self, msg, *args, **kwargs):
+        """Log one warning message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.warning(msg, *args, **kwargs)
 
     def loge(self, msg, *args, **kwargs):
+        """Log one error message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.error(msg, *args, **kwargs)
 
     def logf(self, msg, *args, **kwargs):
+        """Log one fatal message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.fatal(msg, *args, **kwargs)
 
 
@@ -263,19 +331,59 @@ class _LoggerAdapter:
     """Forward the interface log levels to an ``rclpy`` logger."""
 
     def __init__(self, logger):
+        """Store the wrapped logger.
+
+        Args:
+            logger (Any): ``rclpy`` logger to forward to.
+        """
         self.__logger = logger
 
     def logd(self, msg, *args, **kwargs):
+        """Log one debug message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.debug(msg, *args, **kwargs)
 
     def logi(self, msg, *args, **kwargs):
+        """Log one info message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.info(msg, *args, **kwargs)
 
     def logw(self, msg, *args, **kwargs):
+        """Log one warning message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.warning(msg, *args, **kwargs)
 
     def loge(self, msg, *args, **kwargs):
+        """Log one error message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.error(msg, *args, **kwargs)
 
     def logf(self, msg, *args, **kwargs):
+        """Log one fatal message.
+
+        Args:
+            msg (Any): Message format string.
+            args (Any): Format arguments.
+            kwargs (Any): Format keyword arguments.
+        """
         self.__logger.fatal(msg, *args, **kwargs)

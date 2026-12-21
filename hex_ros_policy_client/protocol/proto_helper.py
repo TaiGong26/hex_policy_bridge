@@ -47,7 +47,7 @@ def build_observation_frame(
 
     Args:
         observation (DeviceObservationFrame): Output of
-            ``ObservationBase.get_obs()``.
+            ``BaseAssembler.get_obs()``.
         name_map (Mapping | None): Device name to model field name.
 
     Returns:
@@ -126,7 +126,7 @@ def _image_payload(frame: Any) -> ImagePayload:
     """Convert one image to its wire payload.
 
     Args:
-        frame: ``ImageFrame`` of the data layer.
+        frame (Any): ``ImageFrame`` of the data layer.
 
     Returns:
         ImagePayload: Wire payload.
@@ -161,7 +161,7 @@ def _arm_payload(observation: Any) -> ArmPayload:
     """Convert one arm observation to its wire payload.
 
     Args:
-        observation: ``ArmObservation`` of the data layer.
+        observation (Any): ``ArmObservation`` of the data layer.
 
     Returns:
         ArmPayload: Wire payload; a part the device never received becomes an
@@ -189,11 +189,12 @@ def _vector(state: Any, attribute: str) -> list[float]:
     """Read one vector of a state object, tolerating a missing state.
 
     Args:
-        state: ``ArmState``, ``GripState`` or ``None``.
+        state (Any): ``ArmState``, ``GripState`` or ``None``.
         attribute (str): Name of the vector on that state.
 
     Returns:
-        list: Values as floats, empty when the state or the vector is missing.
+        list[float]: Values as floats, empty when the state or the vector is
+        missing.
     """
     if state is None:
         return []
@@ -207,11 +208,11 @@ def _pose_vector(pose: Any) -> list[float]:
     """Flatten a pose into position plus quaternion.
 
     Args:
-        pose: ``Pose`` of the data layer, or ``None``.
+        pose (Any): ``Pose`` of the data layer, or ``None``.
 
     Returns:
-        list: Seven floats ``(px, py, pz, qw, qx, qy, qz)``, empty when the
-        pose is missing.
+        list[float]: Seven floats ``(px, py, pz, qw, qx, qy, qz)``, empty when
+        the pose is missing.
     """
     if pose is None:
         return []

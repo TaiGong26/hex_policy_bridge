@@ -132,8 +132,8 @@ class DualManipPolicyClient:
 
         A failure inside the block releases what was already started and
         leaves the node unstarted, so the loop never runs over half built
-        collaborators. The call is idempotent: a second call returns when
-        the recorder was already built.
+        collaborators. A second call returns early when the recorder was
+        already built.
         """
         if self.__recorder is not None:
             return
@@ -306,7 +306,7 @@ class DualManipPolicyClient:
     ### step 
     #########################    
     def __step(self) -> None:
-        """Gather the data of this tick and publish the observation.
+        """Run the keyboard, sample, recording and publication work of a tick.
 
         Called once per loop iteration before the state machine step, so
         the observation of a task leaves before the dispatch of the same
@@ -364,7 +364,14 @@ class DualManipPolicyClient:
                 param["cnt"] = (param["cnt"] + 1) % param["decim"]
 
     def __rate_due(self, name: str) -> bool:
-        """Report whether the task of one rate is due on this tick."""
+        """Report whether the task of one rate is due on this tick.
+
+        Args:
+            name (str): Key of ``__rate_param``.
+
+        Returns:
+            bool: ``True`` when the decimation counter is zero.
+        """
         return self.__rate_param[name]["cnt"] == 0
 
     #########################
@@ -499,8 +506,7 @@ class DualManipPolicyClient:
         self.shutdown()
 
     def __drain_chunks(self) -> None:
-        """Take every queued chunk and hand the valid ones to the action
-        window.
+        """Take every queued chunk and pass the valid ones to the action window.
 
         The whole queue is handed over on every tick, not just the newest
         frame: the chunks of one link overlap in time, so the action window
@@ -584,7 +590,7 @@ class DualManipPolicyClient:
         observation itself.
 
         Args:
-            sample (Any): One entry of ``read_obs()``.
+            sample (Any): One camera frame or arm observation.
 
         Returns:
             int | None: Stamp in nanoseconds, ``None`` when absent.
@@ -622,7 +628,7 @@ class DualManipPolicyClient:
         self.__policy_middleware.clear_chunk()        
     
     def __devices_ready(self) -> bool:
-        """Whether every declared device reported at least once.
+        """Report whether every declared device reported at least once.
 
         Returns:
             bool: ``True`` when no declared source is still missing.
@@ -716,7 +722,8 @@ class DualManipPolicyClient:
         """Record the arm samples of this tick when recording is on.
 
         Args:
-            arms (dict): Output of ``Robot.get_arm_state()`` of this tick.
+            arms (dict): Output of ``DualManipRobot.get_arm_state()`` of this
+                tick.
         """
         recorder = self.__recorder
         if recorder is None:

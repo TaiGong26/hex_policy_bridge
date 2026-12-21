@@ -64,13 +64,13 @@ class BaseAssemblerParam:
 
 
 class BaseAssembler(ABC):
-    """Assemble a single observation frame from per-device queues.
+    """Hold the per-device camera and arm queues shared by assemblers.
 
     A frame is one stamp plus one sample of every declared device at that
     instant. Camera frames and arm states are queued separately. Inputs are
-    deep copied on entry and outputs on exit, so neither the device that
-    produced one nor the caller that received a frame can change the kept
-    samples.
+    deep copied on entry and queries return independent copies, so neither
+    the device that produced one nor the caller that received a frame can
+    change the kept samples.
 
     Each arm is timed by its own ``ArmObservation.stamp_ns``. The assembled
     frame is the first place a top-level ``stamp_ns`` appears, and it equals
@@ -238,7 +238,10 @@ class BaseAssembler(ABC):
             name: str,
             target_ns: int,
     ) -> CameraObservation | None:
-        """Return the kept camera frame nearest to an instant.
+        """Return the kept camera frame bracketing an instant.
+
+        The older side of the bracket is preferred; the earliest newer frame
+        is used only when no kept frame precedes the instant.
 
         Args:
             name (str): Camera name.
@@ -246,8 +249,8 @@ class BaseAssembler(ABC):
                 nanoseconds.
 
         Returns:
-            CameraObservation | None: An independent copy of the nearest
-            kept frame, or ``None`` when that camera has no kept frame.
+            CameraObservation | None: An independent copy of that frame, or
+            ``None`` when that camera has no kept frame.
         """
         pair = self._bracket_indexes(
             stamps=self._camera_stamps.get(name, []),
@@ -300,10 +303,10 @@ class BaseAssembler(ABC):
             target_ns: int) -> ArmObservation:
         """Interpolate one arm and gripper pair to the target instant.
 
-        When both sides of the bracketing pair exist, positions and the end
-        effector pose are interpolated; velocities and efforts are copied
-        from the older sample. When only one side exists, that sample is
-        deep copied with its stamp replaced by ``target_ns``.
+        When both sides of the bracketing pair exist and carry arm state,
+        positions and the end effector pose are interpolated; velocities and
+        efforts are copied from the older sample. When only one side exists,
+        that sample is deep copied with its stamp replaced by ``target_ns``.
 
         Args:
             pair (tuple[ArmObservation | None, ArmObservation | None]):
