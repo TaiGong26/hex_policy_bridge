@@ -7,8 +7,6 @@
 from __future__ import annotations
 
 import array
-import bisect
-from collections import deque
 from typing import Any, Callable
 
 import numpy as np
@@ -60,9 +58,8 @@ class HexArmDevice(RosDeviceBase):
     _GRIP_NORM_RANGE = (-1.0, 1.0)
 
     REQUIRED_KEYS = ("ros_cfg", "arm_cfg", "grip_cfg")
-    SUBSCRIBER_SPECS = {
-        _KEY_STATE: (HexRosRoboManipStateStamped, "on_states"),
-    }
+    # State is taken by ArmTopicBridge, not a Python subscription callback.
+    SUBSCRIBER_SPECS = {}
     PUBLISHER_SPECS = {
         _KEY_CTRL: (HexRosRoboManipCtrlStamped,),
     }
@@ -183,11 +180,9 @@ class HexArmDevice(RosDeviceBase):
                 "stable": grip_stable,
             },
         }
-        self.__queue: deque[tuple[int, HexRosRoboManipStateStamped]] = (
-            deque(maxlen=DEFAULT_QUEUE_CAPACITY)
-        )
         self.__cached: tuple[int, ArmObservation] | None = None
-        self.__current_states: HexRosRoboManipStateStamped | None = None
+        # Separate bridge instance. Topic wiring is not done in this step.
+        self.__state_bridge: Any | None = None
         self.__stable_deadline_ns: int | None = None
         self.__ctrl_msg: HexRosRoboManipCtrlStamped | None = None
 
@@ -201,46 +196,25 @@ class HexArmDevice(RosDeviceBase):
         )
         self.__publisher = self.publishers[self._KEY_CTRL]
 
-    def on_states(self, message: HexRosRoboManipStateStamped) -> None:
-        """Enqueue one raw state message maintaining monotonic timestamp order.
-
-        Args:
-            message (HexRosRoboManipStateStamped): State message from robot.
-        """
-        ts_ns = self.__stamp_ns(stamp=message.header.stamp)
-        item = (ts_ns, message)
-        self.__current_states = item
-
-        if not self.__queue or ts_ns >= self.__queue[-1][0]:
-            self.__queue.append(item)
-            return
-        timestamps = [stored[0] for stored in self.__queue]
-        index = bisect.bisect_right(timestamps, ts_ns)
-        self.__queue.insert(index, item)
-
     def get_obs(self, drain: bool = True) -> ArmObservation | None:
         """Decode and package the latest arm and gripper observation.
 
         Args:
-            drain (bool): When True, retrieves the latest state and clears
-                the internal queue; otherwise retains queue contents.
+            drain (bool): Kept for the caller. The bridge keeps one frame,
+                so there is no queue to clear.
 
         Returns:
-            ArmObservation | None: Latest observation with isolated array
-            clones, or None if the queue is empty.
+            ArmObservation | None: Latest observation, or None before the
+            first state message.
         """
-        try:
-            if not self.__queue:
-                return None
-            stamp_ns, message = self.__queue[-1]
-            if drain:
-                self.__queue.clear()
-        except IndexError:
+        states = self.__get_last_states()
+        if states is None:
             return None
+        stamp_ns, frame = states
         cached = self.__cached
         if cached is not None and cached[0] == stamp_ns:
             return self.__copy_arm(observation=cached[1])
-        observation = self.__to_arm_observation(message=message)
+        observation = self.__to_arm_observation(frame=frame)
         self.__cached = (stamp_ns, observation)
         return self.__copy_arm(observation=observation)
 
@@ -251,9 +225,11 @@ class HexArmDevice(RosDeviceBase):
         reference, so no ROS message buffer or numpy array is held after
         shutdown.
         """
-        self.__queue.clear()
         self.__cached = None
-        self.__current_states = None
+        bridge = self.__state_bridge
+        if bridge is not None:
+            bridge.stop()
+            self.__state_bridge = None
         self.__stable_deadline_ns = None
         self.__ctrl_msg = None
 
@@ -283,7 +259,8 @@ class HexArmDevice(RosDeviceBase):
             raise ValueError(
                 f"arm {self._name!r}: arm_command cannot be None")
 
-        if not self.__current_states:
+        states = self.__get_last_states()
+        if states is None:
             self._logger.logw(
                 f"[arm.{self._name}/send_ctrl] arm command dropped: "
                 "no state to ramp from")
@@ -301,9 +278,12 @@ class HexArmDevice(RosDeviceBase):
         else:
             msg.header.stamp.sec = 0
             msg.header.stamp.nanosec = 0
+        _stamp_ns, frame = states
+        curr_pos = np.asarray(frame.arm_pos, dtype=float).ravel()
         if not self.__build_arm_ctrl(
                 command=arm_command,
                 target_time_ns=target_time_ns,
+                curr_pos=curr_pos,
         ):
             return
         self.__build_grip_ctrl(command=grip_command)
@@ -375,6 +355,7 @@ class HexArmDevice(RosDeviceBase):
         self,
         command: ArmCommand | None,
         target_time_ns: int | None = None,
+        curr_pos: np.ndarray | None = None,
     ) -> bool:
         """Write the arm part of the command into the held message.
 
@@ -440,6 +421,7 @@ class HexArmDevice(RosDeviceBase):
                     pos = self.__interpolate_mit_pos(
                         command_pos=pos_arr,
                         target_time_ns=target_time_ns,
+                        curr_pos=curr_pos,
                     )
                     if pos is None:
                         self._logger.logw(
@@ -489,6 +471,7 @@ class HexArmDevice(RosDeviceBase):
         self,
         command_pos: np.ndarray,
         target_time_ns: int | None,
+        curr_pos: np.ndarray | None,
     ) -> list[float] | None:
         """Cap the command against the measured position of this tick.
 
@@ -504,15 +487,11 @@ class HexArmDevice(RosDeviceBase):
             list[float] | None: Position to publish, or ``None`` when no
             measured state is known, which drops the command.
         """
-        measured = self.__current_states
-        if measured is None:
+        if curr_pos is None:
             return None
-        measured_stamp_ns, measured_message = measured
         limited = self.__limit_mit_pos(
             blended=command_pos,
-            measured_pos=np.asarray(
-                measured_message.manip_state.arm_state.jnt.position,
-                dtype=float).ravel(),
+            curr_pos=curr_pos,
         )
 
         return limited.ravel().tolist()
@@ -520,7 +499,7 @@ class HexArmDevice(RosDeviceBase):
     def __limit_mit_pos(
         self,
         blended: np.ndarray,
-        measured_pos: np.ndarray,
+        curr_pos: np.ndarray,
     ) -> np.ndarray:
         """Cap how far a command may sit from the measured position.
 
@@ -529,16 +508,16 @@ class HexArmDevice(RosDeviceBase):
 
         Args:
             blended (np.ndarray): Position the blend asks for.
-            measured_pos (np.ndarray): Newest measured joint positions.
+            curr_pos (np.ndarray): Joint position used as the limit origin.
 
         Returns:
             np.ndarray: Position to send, at most ``err_limit`` away from
-            ``measured_pos``.
+            ``curr_pos``.
         """
         
         return pos_lim(
             target=blended,
-            curr=measured_pos,
+            curr=curr_pos,
             threshold=self.__params["arm"]["err_limit"],
         )
 
@@ -590,51 +569,30 @@ class HexArmDevice(RosDeviceBase):
 
     def __to_arm_observation(
         self,
-        message: HexRosRoboManipStateStamped,
+        frame: Any,
     ) -> ArmObservation:
-        """Convert a ROS manipulation state message into an ArmObservation.
+        """Convert one decoded bridge frame into an ArmObservation.
 
         Args:
-            message (HexRosRoboManipStateStamped): Incoming ROS state message.
+            frame (Any): Latest frame from ``ArmTopicBridge``. Arrays are
+                already detached from the ROS message.
 
         Returns:
-            ArmObservation: Data layer observation with cloned arrays.
+            ArmObservation: Data layer observation.
         """
-        manip_state = message.manip_state
-        arm_state_msg = manip_state.arm_state
-        grip_state_msg = manip_state.grip_state
-
-        arm_jnt = arm_state_msg.jnt
-        arm_pose = arm_state_msg.pose
-
         arm_state = ArmState(
-            arm_pos=np.array(arm_jnt.position, dtype=np.float64, copy=True),
-            arm_vel=np.array(arm_jnt.velocity, dtype=np.float64, copy=True),
-            arm_eff=np.array(arm_jnt.effort, dtype=np.float64, copy=True),
-            ee_base=Pose(
-                position=Vector3(
-                    x=float(arm_pose.position.x),
-                    y=float(arm_pose.position.y),
-                    z=float(arm_pose.position.z),
-                ),
-                orientation=Quaternion(
-                    w=float(arm_pose.orientation.w),
-                    x=float(arm_pose.orientation.x),
-                    y=float(arm_pose.orientation.y),
-                    z=float(arm_pose.orientation.z),
-                ),
-            ),
+            arm_pos=frame.arm_pos,
+            arm_vel=frame.arm_vel,
+            arm_eff=frame.arm_eff,
+            ee_base=frame.ee_base,
         )
-
-        grip_jnt = grip_state_msg.jnt
         grip_state = GripState(
-            grip_pos=np.array(grip_jnt.position, dtype=np.float64, copy=True),
-            grip_vel=np.array(grip_jnt.velocity, dtype=np.float64, copy=True),
-            grip_eff=np.array(grip_jnt.effort, dtype=np.float64, copy=True),
+            grip_pos=frame.grip_pos,
+            grip_vel=frame.grip_vel,
+            grip_eff=frame.grip_eff,
         )
-
         return ArmObservation(
-            stamp_ns=self.__stamp_ns(stamp=message.header.stamp),
+            stamp_ns=int(frame.stamp_ns),
             arm_state=arm_state,
             grip_state=grip_state,
         )
@@ -689,11 +647,27 @@ class HexArmDevice(RosDeviceBase):
             np.ndarray | None: Joint positions in radians, ``None`` before the
             first state message.
         """
-        if self.__current_states is None:
+        states = self.__get_last_states()
+        if states is None:
             return None
-        return np.asarray(
-            self.__current_states[1].manip_state.arm_state.jnt.position,
-            dtype=np.float64).ravel().copy()
+        _stamp_ns, frame = states
+        return np.asarray(frame.arm_pos, dtype=np.float64).ravel().copy()
+
+    def __get_last_states(self) -> tuple[int, Any] | None:
+        """Return the newest bridge sample as ``(stamp_ns, frame)``.
+
+        The pair matches the old queue item. One call copies one frame; the
+        caller keeps that pair in a local so later reads in the same call do
+        not observe a newer message.
+
+        Returns:
+            tuple[int, Any] | None: Stamp and decoded frame, or None before
+            the first message or before the bridge exists.
+        """
+        bridge = self.__state_bridge
+        if bridge is None:
+            return None
+        return bridge.get_last_states()
 
     @staticmethod
     def __stamp_ns(stamp: Any) -> int:
