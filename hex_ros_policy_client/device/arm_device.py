@@ -20,6 +20,7 @@ from ..struct.cmd_struct import (
     ArmCommand,
     GripCommand,
 )
+from ..arm_topic_bridge import ArmTopicBridge
 from ..struct.device_struct import ArmObservation, ArmState, GripState
 from ..utils import pos_lim, time_util
 from .ros_device_base import RosDeviceBase
@@ -149,9 +150,19 @@ class HexArmDevice(RosDeviceBase):
             },
         }
         self.__last_states: ArmObservation | None = None
-        # Separate bridge instance. Topic wiring is not done in this step.
-        self.__state_bridge: Any | None = None
         self.__stable_deadline_ns: int | None = None
+        ros_cfg = params.get("ros_cfg", {})
+        self.__state_bridge = ArmTopicBridge(
+            node_name=f"{name}_arm_topic_bridge",
+            topic_namespace=str(ros_cfg.get("namespace") or ""),
+            subscribers=dict(ros_cfg.get("subscribers") or {}),
+            publishers=dict(ros_cfg.get("publishers") or {}),
+            arm_lim_vel=self.__params["arm"]["lim_vel"],
+            arm_lim_acc=self.__params["arm"]["lim_acc"],
+            grav=self.__params["arm"]["grav"],
+            grip_lim_vel=self.__params["grip"]["lim_vel"],
+            grip_lim_eff=self.__params["grip"]["lim_eff"],
+        )
 
         super().__init__(
             name=name,

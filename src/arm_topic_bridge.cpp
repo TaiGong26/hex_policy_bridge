@@ -337,16 +337,14 @@ void ArmTopicBridge::Impl::OnState(const StateMessage & message) {
     sample.arm_pos = arm.jnt.position;
     sample.arm_vel = arm.jnt.velocity;
     sample.arm_eff = arm.jnt.effort;
-    sample.ee_position = {
+    sample.ee_base = {
         arm.pose.position.x,
         arm.pose.position.y,
         arm.pose.position.z,
-    };
-    sample.ee_orientation = {
+        arm.pose.orientation.w,
         arm.pose.orientation.x,
         arm.pose.orientation.y,
         arm.pose.orientation.z,
-        arm.pose.orientation.w,
     };
     const auto & grip = message.manip_state.grip_state;
     sample.grip_pos = grip.jnt.position;
@@ -446,12 +444,21 @@ struct ArmStateFrame {
     py::object arm_pos;
     py::object arm_vel;
     py::object arm_eff;
-    py::object ee_position;
-    py::object ee_orientation;
+    py::object ee_base;
     py::object grip_pos;
     py::object grip_vel;
     py::object grip_eff;
 };
+
+py::object MakePose(const std::array<double, 7> & pose) {
+    py::module_ geom = py::module_::import(
+        "hex_ros_policy_client.struct.geom_struct");
+    py::object position = geom.attr("Vector3")(
+        pose[0], pose[1], pose[2]);
+    py::object orientation = geom.attr("Quaternion")(
+        pose[3], pose[4], pose[5], pose[6]);
+    return geom.attr("Pose")(position, orientation);
+}
 
 py::object MakeFrame(const ArmStateSample & sample) {
     ArmStateFrame frame;
@@ -459,8 +466,7 @@ py::object MakeFrame(const ArmStateSample & sample) {
     frame.arm_pos = ToNumpy(sample.arm_pos);
     frame.arm_vel = ToNumpy(sample.arm_vel);
     frame.arm_eff = ToNumpy(sample.arm_eff);
-    frame.ee_position = ToNumpy(sample.ee_position);
-    frame.ee_orientation = ToNumpy(sample.ee_orientation);
+    frame.ee_base = MakePose(sample.ee_base);
     frame.grip_pos = ToNumpy(sample.grip_pos);
     frame.grip_vel = ToNumpy(sample.grip_vel);
     frame.grip_eff = ToNumpy(sample.grip_eff);
@@ -539,8 +545,7 @@ void RegisterModule(py::module_ & m) {
         .def_readonly("arm_pos", &ArmStateFrame::arm_pos)
         .def_readonly("arm_vel", &ArmStateFrame::arm_vel)
         .def_readonly("arm_eff", &ArmStateFrame::arm_eff)
-        .def_readonly("ee_position", &ArmStateFrame::ee_position)
-        .def_readonly("ee_orientation", &ArmStateFrame::ee_orientation)
+        .def_readonly("ee_base", &ArmStateFrame::ee_base)
         .def_readonly("grip_pos", &ArmStateFrame::grip_pos)
         .def_readonly("grip_vel", &ArmStateFrame::grip_vel)
         .def_readonly("grip_eff", &ArmStateFrame::grip_eff);

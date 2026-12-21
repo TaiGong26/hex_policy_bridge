@@ -35,10 +35,8 @@ struct ArmStateSample {
     std::vector<double> arm_pos;
     std::vector<double> arm_vel;
     std::vector<double> arm_eff;
-    /// End effector position in the arm base frame, as (x, y, z).
-    std::array<double, 3> ee_position{};
-    /// End effector orientation in the arm base frame, as (x, y, z, w).
-    std::array<double, 4> ee_orientation{0.0, 0.0, 0.0, 1.0};
+    /// End effector pose in the arm base frame, as (x, y, z, w, x, y, z).
+    std::array<double, 7> ee_base{0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0};
     std::vector<double> grip_pos;
     std::vector<double> grip_vel;
     std::vector<double> grip_eff;

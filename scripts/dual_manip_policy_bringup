@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+from hex_ros_policy_client.core.dual_manip.dual_manip_policy_bringup import main
+
+
+if __name__ == "__main__":
+    main()

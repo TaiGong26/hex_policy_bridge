@@ -70,6 +70,8 @@ class RosDeviceBase(ABC):
         self.__create_publisher = create_publisher
         self.__subscribers: dict[str, Any] = {}
         self.__publishers: dict[str, Any] = {}
+        if not self.SUBSCRIBER_SPECS and not self.PUBLISHER_SPECS:
+            return
         self.__create_subscribers(ros_cfg=ros_cfg, namespace=namespace)
         self.__create_publishers(ros_cfg=ros_cfg, namespace=namespace)
         if not self.__subscribers and not self.__publishers:
