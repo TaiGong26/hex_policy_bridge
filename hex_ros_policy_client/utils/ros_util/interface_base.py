@@ -2,7 +2,7 @@
 # -*- coding:utf-8 -*-
 ################################################################
 # Copyright 2026 Dong Zhaorui. All rights reserved.
-# Author: Dong Zhaorui 847235539@qq.com
+# Author: taigong26 thetaigon@qq.com
 # Date  : 2026-11-18
 ################################################################
 
