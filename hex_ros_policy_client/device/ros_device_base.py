@@ -77,15 +77,6 @@ class RosDeviceBase(ABC):
                 f"device {name!r} declares neither a subscriber nor a "
                 "publisher")
 
-
-    # @abstractmethod
-    # def fetch_states(self, states: Any) -> None:
-    #     """Store the newest sample of this device.
-
-    #     Args:
-    #         states: Message delivered by the subscription.
-    #     """
-
     @abstractmethod
     def get_obs(self) -> Any:
         """Return the newest sample.
@@ -98,7 +89,6 @@ class RosDeviceBase(ABC):
     def stop(self) -> None:
         """Release background resources owned by this device."""
 
-    
     @property
     def name(self) -> str:
         """Name of this device as declared in the device table.
@@ -125,7 +115,6 @@ class RosDeviceBase(ABC):
             dict: Entry key to publisher handle.
         """
         return self.__publishers
-
 
     def __create_subscribers(self, ros_cfg: dict, namespace: str) -> None:
         """Create every subscription declared in ``ros_cfg``.
@@ -212,7 +201,6 @@ class RosDeviceBase(ABC):
                 f"{type(namespace).__name__}")
         return ros_cfg, namespace
 
-
     def _resolve_topic(self, namespace: str, topic: str) -> str:
         """Join a namespace and a topic into the name ROS 2 will resolve.
 
@@ -250,15 +238,13 @@ class RosDeviceBase(ABC):
             raise ValueError(f"topic {joined!r} has an empty segment")
         return joined
 
-
     def _resolve_entries(
-            self, 
-            ros_cfg: dict, 
-            table: str, 
+            self,
+            ros_cfg: dict,
+            table: str,
             specs: dict,
             name: str
         ) -> dict[str, tuple]:
-        
         """Pair the entries a device declares with the specs of its class.
 
         Args:

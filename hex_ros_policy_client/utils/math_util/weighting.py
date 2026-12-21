@@ -13,7 +13,6 @@ import numpy as np
 # Defaults of the reference implementation, so a task calibrated on the old
 # package behaves the same here.
 DEFAULT_DECAY = 0.0
-DEFAULT_WEIGHT = 0.2
 
 
 def weight_recency(
@@ -47,37 +46,3 @@ def weight_recency(
     exponents = weight * np.arange(queue.shape[0], dtype=np.float64)
     weights = np.exp(exponents - exponents.max())
     return weights @ queue / weights.sum()
-
-
-def weight_ema(
-        previous: Union[np.ndarray, list[float]],
-        current: Union[np.ndarray, list[float]],
-        weight: float = DEFAULT_WEIGHT) -> np.ndarray:
-    """Blend two targets with one exponential moving average step.
-
-    Args:
-        previous (Union[np.ndarray, list[float]]): Older target, one
-            dimensional.
-        current (Union[np.ndarray, list[float]]): Newer target, same shape as
-            ``previous``.
-        weight (float): Weight of the newer target, within ``[0, 1]``.
-
-    Returns:
-        np.ndarray: Merged target of shape ``(D,)``; ``previous`` when
-        ``weight`` is 0, ``current`` when ``weight`` is 1.
-
-    Raises:
-        ValueError: If ``weight`` is outside ``[0, 1]``, if a target is not one
-            dimensional, if the two shapes differ, or if a value is not finite.
-    """
-    if not 0.0 <= weight <= 1.0:
-        raise ValueError(f"weight must be within [0, 1], got {weight!r}")
-    older = np.asarray(previous, dtype=np.float64)
-    newer = np.asarray(current, dtype=np.float64)
-    if older.ndim != 1 or older.shape != newer.shape:
-        raise ValueError(
-            f"targets must be one dimensional and of equal shape, got "
-            f"{older.shape} and {newer.shape}")
-    if not np.isfinite(older).all() or not np.isfinite(newer).all():
-        raise ValueError("targets must be finite")
-    return (1.0 - weight) * older + weight * newer

@@ -6,11 +6,8 @@
 
 from __future__ import annotations
 
-from ...pipeline.action.action_window import (
-    ActionWindow,
-    ActionWindowParam,
-)
-from ...pipeline.observation.primary_assembler import (
+from ...pipeline.action import ActionWindow, ActionWindowParam
+from ...pipeline.observation import (
     PrimaryAssembler,
     PrimaryAssemblerParam,
 )
@@ -57,4 +54,3 @@ def main() -> int:
     finally:
         client.shutdown()
 
-    return 0

@@ -39,7 +39,6 @@ def linear_interpolate(start: np.ndarray,
     ))
     return start + (target - start) * ratio
 
-
 def slerp_interpolate(start: np.ndarray,
                       target: np.ndarray,
                       elapsed_ns: int,
@@ -75,7 +74,6 @@ def slerp_interpolate(start: np.ndarray,
         q2=last,
         t=ratio,
     )
-
 
 def pose_interpolate(start: np.ndarray,
                      target: np.ndarray,
@@ -117,7 +115,6 @@ def pose_interpolate(start: np.ndarray,
         ),
     ])
 
-
 def pos_lim(target: np.ndarray,
             curr: np.ndarray,
             threshold: float) -> np.ndarray:
@@ -134,13 +131,6 @@ def pos_lim(target: np.ndarray,
         when every element moves less than ``threshold``, otherwise the
         largest element moves exactly ``threshold``.
     """
-    # err = target - curr
-    # err_ratio = err / threshold
-    # max_ratio = np.max(np.fabs(err_ratio))
-    # if max_ratio > 1.0:
-    #     return curr + err / max_ratio
-    # else:
-    #     return target
     
     return np.asarray(
         interp_joint(
@@ -151,14 +141,12 @@ def pos_lim(target: np.ndarray,
         dtype=np.float64,
     )
 
-
 INTERPOLATORS: dict[str, Callable[..., np.ndarray]] = {
     "linear": linear_interpolate,
     "slerp": slerp_interpolate,
     "pose": pose_interpolate,
     "pos_lim": pos_lim,
 }
-
 
 def get_interpolator_fn(name: str) -> Callable[..., np.ndarray]:
     """Return the function registered under one name.

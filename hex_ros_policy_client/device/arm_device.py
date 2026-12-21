@@ -477,56 +477,11 @@ class HexArmDevice(RosDeviceBase):
 
 
         elif mode == HexRosRoboArmCtrl.CTRL_MODE_EE:
-            if command.pose is not None:
-                pose = command.pose
-                msg_arm_ctrl.pose.position.x = float(pose.position.x)
-                msg_arm_ctrl.pose.position.y = float(pose.position.y)
-                msg_arm_ctrl.pose.position.z = float(pose.position.z)
-                msg_arm_ctrl.pose.orientation.w = float(pose.orientation.w)
-                msg_arm_ctrl.pose.orientation.x = float(pose.orientation.x)
-                msg_arm_ctrl.pose.orientation.y = float(pose.orientation.y)
-                msg_arm_ctrl.pose.orientation.z = float(pose.orientation.z)
+            raise ValueError(
+                f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
         elif mode == HexRosRoboArmCtrl.CTRL_MODE_MIT:
-            
-            msg_arm_ctrl.ctrl_mode = HexRosRoboArmCtrl.CTRL_MODE_MIT
-            dof = 0
-            if command.pos is not None:
-                pos_arr = np.asarray(command.pos, dtype=float).ravel()
-                pos = self.__interpolate_mit_pos(
-                    command_pos=pos_arr,
-                    target_time_ns=target_time_ns,
-                )
-                if pos is None:
-                    self._logger.logw(
-                        f"[arm.{self._name}/mit_no_start] arm command dropped: "
-                        "no measured state to ramp from")
-                    return False
-
-                msg_arm_ctrl.jnt.pos = array.array("d", pos)
-                dof = len(pos)
-            if command.vel is not None:
-                msg_arm_ctrl.jnt.vel = array.array(
-                    "d", np.asarray(command.vel, dtype=float).ravel().tolist())
-            elif dof > 0:
-                msg_arm_ctrl.jnt.vel = array.array("d", [0.0] * dof)
-            if command.eff is not None:
-                msg_arm_ctrl.jnt.eff = array.array(
-                    "d", np.asarray(command.eff, dtype=float).ravel().tolist())
-            elif dof > 0:
-                msg_arm_ctrl.jnt.eff = array.array("d", [0.0] * dof)
-            kp = (
-                np.asarray(command.kp, dtype=float).ravel().tolist()
-                if command.kp is not None else arm_params["kp"]
-            )
-            kd = (
-                np.asarray(command.kd, dtype=float).ravel().tolist()
-                if command.kd is not None else arm_params["kd"]
-            )
-            if kp is not None:
-                msg_arm_ctrl.jnt.kp = array.array("d", kp)
-            if kd is not None:
-                msg_arm_ctrl.jnt.kd = array.array("d", kd)
-
+            raise ValueError(
+                f"arm ctrl_mode={command.ctrl_mode!r} is not supported")
 
         return True
 
@@ -609,6 +564,9 @@ class HexArmDevice(RosDeviceBase):
         if command is None:
             msg_grip_ctrl.ctrl_mode = HexRosRoboGripCtrl.CTRL_MODE_NONE
             return
+        if command.ctrl_mode == GRIP_CTRL_MODES[1]:
+            raise ValueError(
+                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
         mode = self._GRIP_MODE_TABLE.get(command.ctrl_mode)
         if mode is None:
             self._logger.logw(
@@ -627,9 +585,8 @@ class HexArmDevice(RosDeviceBase):
                     for val in np.asarray(command.pos, dtype=float).ravel()
                 ])
         elif mode == HexRosRoboGripCtrl.CTRL_MODE_TAU:
-            if command.eff is not None:
-                msg_grip_ctrl.jnt.eff = array.array(
-                    "d", np.asarray(command.eff, dtype=float).ravel().tolist())
+            raise ValueError(
+                f"grip ctrl_mode={command.ctrl_mode!r} is not supported")
 
     def __to_arm_observation(
         self,

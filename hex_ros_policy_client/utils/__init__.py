@@ -20,8 +20,6 @@ from .math_util.interpolation import (
 )
 from .math_util.weighting import (
     DEFAULT_DECAY,
-    DEFAULT_WEIGHT,
-    weight_ema,
     weight_recency,
 )
 
@@ -31,13 +29,11 @@ __all__ = [
     "InterfaceBase",
     "time_util",
     "DEFAULT_DECAY",
-    "DEFAULT_WEIGHT",
     "INTERPOLATORS",
     "get_interpolator_fn",
     "pos_lim",
     "linear_interpolate",
     "pose_interpolate",
     "slerp_interpolate",
-    "weight_ema",
     "weight_recency",
 ]

@@ -11,14 +11,11 @@ from typing import Any
 
 from ..state_machine import StateMachine
 from .dual_manip_robot import DualManipRobot
-from ...pipeline.action.action_window import (
-    ActionWindow,
-    ActionWindowParam,
-)
-from ...pipeline.observation.frame_assembler import BaseAssembler
-from ...pipeline.observation.primary_assembler import (
-    PrimaryAssemblerParam,
+from ...pipeline.action import ActionWindow, ActionWindowParam
+from ...pipeline.observation import (
+    BaseAssembler,
     PrimaryAssembler,
+    PrimaryAssemblerParam,
 )
 from ...protocol.policy_middleware import PolicyMiddleware
 from ...protocol.proto_helper import (
