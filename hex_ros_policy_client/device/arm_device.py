@@ -676,7 +676,7 @@ class HexArmDevice(RosDeviceBase):
         observation = self.__last_states
         if observation is None or observation.arm_state is None:
             return None
-        return observation.arm_state.arm_pos
+        return observation.arm_state.arm_pos.copy()
 
     @staticmethod
     def __stamp_ns(stamp: Any) -> int:
