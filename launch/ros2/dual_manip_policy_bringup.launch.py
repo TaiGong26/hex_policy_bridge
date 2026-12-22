@@ -106,7 +106,7 @@ def generate_launch_description():
     client_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
-                [client_pkg_path, "dual_manip_policy_client.launch.py"])),
+                [client_pkg_path, "launch/ros2/dual_manip_policy_client.launch.py"])),
         launch_arguments={
             "device_path": LaunchConfiguration("device_path"),
         }.items(),
