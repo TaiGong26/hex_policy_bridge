@@ -71,7 +71,7 @@ def generate_launch_description():
     device_arg = DeclareLaunchArgument(
         name="device_path",
         default_value=PathJoinSubstitution(
-            [client_pkg_path, "config/ros2/dual_manip_devices.yaml"]),
+            [client_pkg_path, "dual_manip_devices.yaml"]),
         description="Device table path, defaults to the packaged table")
     robot_launch_file = PythonExpression(
         ['"', LaunchConfiguration("robot_type"), '.launch.py"'])
@@ -106,7 +106,7 @@ def generate_launch_description():
     client_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
-                [client_pkg_path, "dual_manip_policy_client.launch.py"])),
+                [client_pkg_path, "dual_manip_policy_client.launch.py"])), 
         launch_arguments={
             "device_path": LaunchConfiguration("device_path"),
         }.items(),
