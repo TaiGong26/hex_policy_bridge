@@ -15,10 +15,14 @@ Cameras are not started here: a RealSense driver publishes the colour stream
 the device table expects, so its own launch runs beside this one.
 """
 
+import sys
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.actions import ExecuteProcess
 from launch.actions import GroupAction
 from launch.actions import IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PathJoinSubstitution
@@ -73,6 +77,11 @@ def generate_launch_description():
         default_value=PathJoinSubstitution(
             [client_pkg_path, "config/ros2/dual_manip_devices.yaml"]),
         description="Device table path, defaults to the packaged table")
+    test_arg = DeclareLaunchArgument(
+        name="test",
+        default_value="false",
+        choices=["true", "false"],
+        description="Flag to turn on the fold towel replay test node")
     robot_launch_file = PythonExpression(
         ['"', LaunchConfiguration("robot_type"), '.launch.py"'])
 
@@ -111,6 +120,25 @@ def generate_launch_description():
             "device_path": LaunchConfiguration("device_path"),
         }.items(),
     )
+    test_group = GroupAction(
+        [
+            ExecuteProcess(
+                cmd=[
+                    sys.executable,
+                    PathJoinSubstitution(
+                        [client_pkg_path, "test",
+                         "test_dual_manip_fold_towel.py"]),
+                    "--traj-json",
+                    PathJoinSubstitution(
+                        [client_pkg_path, "traj",
+                         "traj_daul_manip_fold_towel.json"]),
+                ],
+                output="screen",
+                emulate_tty=True,
+            )
+        ],
+        condition=IfCondition(LaunchConfiguration("test")),
+    )
 
     return LaunchDescription([
         robot_type_arg,
@@ -121,6 +149,7 @@ def generate_launch_description():
         right_port_arg,
         right_grip_arg,
         device_arg,
+        test_arg,
         GroupAction([
             PushRosNamespace("left"),
             arm_driver(
@@ -139,4 +168,5 @@ def generate_launch_description():
         ]),
         keyboard_launch,
         client_launch,
+        test_group,
     ])
