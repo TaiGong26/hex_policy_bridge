@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -132,7 +131,7 @@ public:
 private:
     /// Copy one incoming state message into the guarded latest sample.
     void OnState(const StateMessage & message);
-    /// Run the executor until Stop() clears the running flag.
+    /// Run the executor until Stop() cancels it.
     void Spin();
 
     ArmTopicBridgeOptions options_;
@@ -144,7 +143,6 @@ private:
         state_subscriptions_;
     rclcpp::Publisher<CtrlMessage>::SharedPtr ctrl_publisher_;
     std::thread spin_thread_;
-    std::atomic<bool> running_{false};
     std::atomic<bool> stopped_{false};
 
     /// Guards the latest sample between the callback and Python.
@@ -171,6 +169,7 @@ void ArmTopicBridge::Impl::Start() {
     }
 
     // Resolve the topic names declared in the device table.
+    // HACK: single state_topic only; extra topics share one last_sample_.
     std::vector<std::string> state_topics;
     for (const auto & entry : options_.subscribers) {
         if (entry.first != "state_topic") {
@@ -181,6 +180,7 @@ void ArmTopicBridge::Impl::Start() {
             options_.topic_namespace, entry.second));
     }
 
+    // HACK: single ctrl_topic only; last entry would win.
     std::optional<std::string> ctrl_topic;
     for (const auto & entry : options_.publishers) {
         if (entry.first != "ctrl_topic") {
@@ -209,10 +209,12 @@ void ArmTopicBridge::Impl::Start() {
 
     // Create the state subscriptions and the ctrl publisher.
     rclcpp::QoS qos(10);
+    // HACK: see above, single state subscription only.
     for (const auto & topic : state_topics) {
         state_subscriptions_.push_back(
             node_->create_subscription<StateMessage>(
-                topic, qos,
+                topic, 
+                qos,
                 [this](StateMessage::ConstSharedPtr message) {
                     OnState(*message);
                 }));
@@ -224,7 +226,6 @@ void ArmTopicBridge::Impl::Start() {
 
     // Start spinning on a dedicated thread.
     executor_->add_node(node_);
-    running_.store(true, std::memory_order_release);
     spin_thread_ = std::thread([this]() { Spin(); });
 }
 
@@ -232,9 +233,12 @@ void ArmTopicBridge::Impl::Stop() {
     if (stopped_.exchange(true)) {
         return;
     }
-    running_.store(false, std::memory_order_release);
+    // wake the blocking spin and stop it before releasing any resource
     if (executor_) {
         executor_->cancel();
+    }
+    if (context_ && context_->is_valid()) {
+        context_->shutdown("arm topic bridge stopped");
     }
     if (spin_thread_.joinable()) {
         spin_thread_.join();
@@ -254,10 +258,12 @@ void ArmTopicBridge::Impl::Stop() {
     }
     node_.reset();
     executor_.reset();
-    if (context_ && context_->is_valid()) {
-        context_->shutdown("arm topic bridge stopped");
-    }
     context_.reset();
+}
+
+
+void ArmTopicBridge::Impl::Spin() {
+    executor_->spin();
 }
 
 std::optional<ArmStateSample> ArmTopicBridge::Impl::GetLastStates() const {
@@ -270,8 +276,10 @@ void ArmTopicBridge::Impl::Publish(
     const ArmCommandFields & arm,
     const std::optional<GripCommandFields> & grip
 ) {
-    const uint8_t arm_mode =
-        ArmTopicBridge::ArmModeFromString(arm.ctrl_mode);
+    if (arm.ctrl_mode != "pos" && arm.ctrl_mode != "mit") {
+        throw std::invalid_argument(
+            "arm ctrl_mode='" + arm.ctrl_mode + "' is not supported");
+    }
     if (grip.has_value() && grip->ctrl_mode != "pos") {
         throw std::invalid_argument(
             "grip ctrl_mode='" + grip->ctrl_mode +
@@ -289,11 +297,10 @@ void ArmTopicBridge::Impl::Publish(
 
     auto & msg = ctrl_msg_;
     msg.header.stamp.sec = static_cast<int32_t>(stamp_ns / kNsPerSec);
-    msg.header.stamp.nanosec =
-        static_cast<uint32_t>(stamp_ns % kNsPerSec);
+    msg.header.stamp.nanosec =static_cast<uint32_t>(stamp_ns % kNsPerSec);
 
+    // Fill the arm_ctrl field
     auto & arm_ctrl = msg.manip_ctrl.arm_ctrl;
-    arm_ctrl.ctrl_mode = arm_mode;
     arm_ctrl.grav.x = options_.grav[0];
     arm_ctrl.grav.y = options_.grav[1];
     arm_ctrl.grav.z = options_.grav[2];
@@ -304,15 +311,27 @@ void ArmTopicBridge::Impl::Publish(
     arm_ctrl.pose.orientation.x = 0.0;
     arm_ctrl.pose.orientation.y = 0.0;
     arm_ctrl.pose.orientation.z = 0.0;
+
+    // Fill the arm_ctrl.jnt field
     auto & arm_jnt = arm_ctrl.jnt;
-    arm_jnt.pos = arm.pos;
-    arm_jnt.vel = arm.vel;
-    arm_jnt.eff = arm.eff;
-    arm_jnt.kp = arm.kp;
-    arm_jnt.kd = arm.kd;
+    arm_jnt = hex_ros_msgs::msg::HexRosJnt{};
     arm_jnt.lim_vel = {options_.arm_lim_vel};
     arm_jnt.lim_acc = {options_.arm_lim_acc};
+    if (arm.ctrl_mode == "pos") {
+        arm_ctrl.ctrl_mode =
+            hex_ros_msgs::msg::HexRosRoboArmCtrl::CTRL_MODE_JNT;
+        arm_jnt.pos = arm.pos;
+    } else {
+        arm_ctrl.ctrl_mode =
+            hex_ros_msgs::msg::HexRosRoboArmCtrl::CTRL_MODE_MIT;
+        arm_jnt.pos = arm.pos;
+        arm_jnt.vel = arm.vel;
+        arm_jnt.eff = arm.eff;
+        arm_jnt.kp = arm.kp;
+        arm_jnt.kd = arm.kd;
+    }
 
+    // Fill the grip_ctrl field
     auto & grip_ctrl = msg.manip_ctrl.grip_ctrl;
     auto & grip_jnt = grip_ctrl.jnt;
     grip_jnt = hex_ros_msgs::msg::HexRosJnt{};
@@ -329,6 +348,7 @@ void ArmTopicBridge::Impl::Publish(
 
     ctrl_publisher_->publish(msg);
 }
+
 
 void ArmTopicBridge::Impl::OnState(const StateMessage & message) {
     ArmStateSample sample;
@@ -353,14 +373,6 @@ void ArmTopicBridge::Impl::OnState(const StateMessage & message) {
 
     std::lock_guard<std::mutex> lock(state_mutex_);
     last_sample_ = std::move(sample);
-}
-
-void ArmTopicBridge::Impl::Spin() {
-    while (running_.load(std::memory_order_acquire) &&
-        context_->is_valid()) {
-        executor_->spin_some();
-        std::this_thread::sleep_for(std::chrono::microseconds(100));
-    }
 }
 
 ArmTopicBridge::ArmTopicBridge(ArmTopicBridgeOptions options)

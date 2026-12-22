@@ -16,9 +16,9 @@ find_package(hex_ros_msgs REQUIRED)
 ament_python_install_package(${PROJECT_NAME})
 
 install(DIRECTORY launch/ros2/
-  DESTINATION share/${PROJECT_NAME}/launch/ros2)
+  DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config/ros2/
-  DESTINATION share/${PROJECT_NAME}/config/ros2)
+  DESTINATION share/${PROJECT_NAME})
 install(FILES README.md README_cn.md
   DESTINATION share/${PROJECT_NAME})
 
