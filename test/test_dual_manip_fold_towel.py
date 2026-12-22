@@ -12,31 +12,24 @@ publishes it on ``policy/dual/action``.
 
 Example:
     python test/test_dual_manip_fold_towel.py \\
-        --traj-json traj/traj_daul_manip_fold_towel.json
+        --ros-args -p traj_json:=traj/traj_daul_manip_fold_towel.json
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import time
 import traceback
 from collections import deque
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import rclpy
 import rclpy.node
-import zenoh
-from ament_index_python.packages import get_package_share_directory
 from hex_util_zenoh import HexZenohNode
 from hex_util_zenoh.proto_util import pack, unpack
 
-# Fixed trajectory JSON name, looked up under the package share directory
-# or the source tree traj/ directory.
-TRAJ_JSON_NAME = "traj_daul_manip_fold_towel.json"
 # Number of action steps in one published block.
 BLOCK_LEN = 8
 # Trajectory steps advanced per new observation.
@@ -47,14 +40,6 @@ OBS_TOPIC = "policy/dual/observation"
 INFERENCE_TOPIC = "policy/dual/inference"
 JOINT_TOPIC = "policy/dual/action"
 
-# Zenoh network settings.
-KEY_PREFIX = ""
-ZENOH_MODE = "peer"
-ZENOH_CONNECT: list[str] = []
-ZENOH_LISTEN: list[str] = []
-ZENOH_EXPRESS = False
-ZENOH_CONFIG: str | None = None
-
 # Timeout waiting for a new observation frame, in seconds.
 OBS_TIMEOUT = 1800.0
 
@@ -63,154 +48,6 @@ PROTO_ACTION_MODE = "abs"
 PROTO_ARM_CTRL_MODE = "pos"
 # Print at most this many callback tracebacks to avoid log flooding.
 _MAX_CALLBACK_ERROR_LOGS = 3
-
-
-def default_traj_json() -> Path:
-    """Return the default trajectory JSON path.
-
-    Returns:
-        Path: Path under the installed package share directory, or under
-        the source tree ``traj/`` directory when the package is not
-        installed.
-    """
-    try:
-        candidate = (
-            Path(get_package_share_directory("hex_ros_policy_client"))
-            / "traj"
-            / TRAJ_JSON_NAME
-        )
-        if candidate.is_file():
-            return candidate
-    except Exception:  # noqa: BLE001
-        pass
-    return (
-        Path(__file__).resolve().parents[1] / "traj" / TRAJ_JSON_NAME
-    )
-
-
-def key_expr(topic: str, prefix: str = "") -> str:
-    """Build a Zenoh key expression from a topic and a prefix.
-
-    Args:
-        topic (str): Topic name, with or without surrounding slashes.
-        prefix (str): Optional key prefix.
-
-    Returns:
-        str: Joined key expression.
-
-    Raises:
-        ValueError: If the topic name is empty.
-    """
-    clean_topic = topic.strip("/")
-    clean_prefix = prefix.strip("/")
-    if not clean_topic:
-        raise ValueError("Zenoh topic must not be empty.")
-    if clean_prefix:
-        return f"{clean_prefix}/{clean_topic}"
-    return clean_topic
-
-
-def check_keys(keys: tuple[str, ...]) -> None:
-    """Reject conflicting subscription and publication topics.
-
-    Args:
-        keys (tuple[str, ...]): Zenoh key expressions to check.
-
-    Raises:
-        ValueError: If two keys are equal.
-    """
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"Zenoh topics conflict: {keys}")
-
-
-def build_zenoh_config(
-    mode: str = "peer",
-    connect: list[str] | None = None,
-    listen: list[str] | None = None,
-    config_file: str | None = None,
-) -> Any:
-    """Build a Zenoh configuration from the module settings.
-
-    Args:
-        mode (str): Zenoh mode, either ``"peer"`` or ``"client"``.
-        connect (list[str] | None): Endpoints to connect to.
-        listen (list[str] | None): Endpoints to listen on.
-        config_file (str | None): Optional JSON5 configuration path that
-            overrides the network arguments.
-
-    Returns:
-        Any: Zenoh configuration object.
-
-    Raises:
-        ValueError: If the mode is invalid, or if a client has no
-            connect endpoint.
-    """
-    external = config_file or os.environ.get("ZENOH_CONFIG")
-    if external:
-        return zenoh.Config.from_file(os.path.expanduser(external))
-
-    if mode not in ("peer", "client"):
-        raise ValueError(
-            f"zenoh_mode must be 'peer' or 'client', got {mode!r}"
-        )
-    connect = list(connect or [])
-    listen = list(listen or [])
-    if mode == "client" and not connect:
-        raise ValueError(
-            "zenoh_mode='client' requires at least one zenoh_connect"
-        )
-
-    config = zenoh.Config()
-    config.insert_json5("mode", json.dumps(mode))
-    if connect:
-        config.insert_json5("connect/endpoints", json.dumps(connect))
-    if listen:
-        config.insert_json5("listen/endpoints", json.dumps(listen))
-    return config
-
-
-class ProtoNode(HexZenohNode):
-    """Zenoh node with publisher creation matching the legacy transport.
-
-    ``HexZenohNode`` does not forward publisher QoS options, so this class
-    adds the legacy ``create_pub`` signature and return value.
-    """
-
-    def create_pub(
-        self,
-        topic: str,
-        *,
-        congestion_control: Any | None = None,
-        express: bool | None = None,
-    ) -> Any:
-        """Declare one Zenoh publisher and return it.
-
-        Args:
-            topic (str): Zenoh key expression of the publisher.
-            congestion_control (Any | None): Optional congestion control
-                passed to ``declare_publisher``.
-            express (bool | None): Optional express flag passed to
-                ``declare_publisher``.
-
-        Returns:
-            Any: The declared publisher, or the existing one for ``topic``.
-
-        Raises:
-            RuntimeError: If the session has not been started.
-        """
-        if self._session is None:
-            raise RuntimeError("Session not opened. Call start() first.")
-        if topic in self._publishers:
-            return self._publishers[topic]
-
-        kwargs: dict[str, Any] = {}
-        if congestion_control is not None:
-            kwargs["congestion_control"] = congestion_control
-        if express is not None:
-            kwargs["express"] = express
-        publisher = self._session.declare_publisher(topic, **kwargs)
-        self._publishers[topic] = publisher
-        return publisher
 
 
 class LatestBytesSlot:
@@ -242,22 +79,16 @@ class LatestBytesSlot:
         return self.__queue.pop()
 
 
-class ProtoHeaderObsSlot:
-    """Single-slot observation mailbox that skips image decoding.
+class HeaderObsSlot:
+    """Single-slot observation mailbox keeping only the latest header.
 
-    The callback unpacks only the header and arm joint positions; the main
-    loop consumes the latest parsed observation.
+    The callback unpacks the frame header and the main loop consumes the
+    latest one.
     """
 
-    def __init__(self, active_arms: list[str]) -> None:
-        """Create an empty observation slot.
-
-        Args:
-            active_arms (list[str]): Arm names in the order used by the
-                protocol, for example ``["left", "right"]``.
-        """
-        self.__queue: deque[dict[str, Any]] = deque(maxlen=1)
-        self.__active_arms = list(active_arms)
+    def __init__(self) -> None:
+        """Create an empty observation slot."""
+        self.__queue: deque[dict[str, int]] = deque(maxlen=1)
         self.__failures = 0
 
     @property
@@ -280,7 +111,7 @@ class ProtoHeaderObsSlot:
             blob (bytes): Observation payload received by the callback.
         """
         try:
-            obs = parse_proto_obs_header_qpos(blob, self.__active_arms)
+            header = parse_proto_obs_header(blob)
         except Exception:  # noqa: BLE001
             self.__failures += 1
             if self.__failures <= _MAX_CALLBACK_ERROR_LOGS:
@@ -296,37 +127,30 @@ class ProtoHeaderObsSlot:
                         flush=True,
                     )
             return
-        self.__queue.append(obs)
+        self.__queue.append(header)
 
-    def take(self) -> dict[str, Any] | None:
-        """Pop and return the latest parsed observation.
+    def take(self) -> dict[str, int] | None:
+        """Pop and return the latest observation header.
 
         Returns:
-            dict[str, Any] | None: Parsed observation, or ``None`` when
-            empty.
+            dict[str, int] | None: Header with ``secs`` and ``nsecs``, or
+            ``None`` when empty.
         """
         if not self.__queue:
             return None
         return self.__queue.pop()
 
 
-def parse_proto_obs_header_qpos(
-    blob: bytes,
-    active_arms: list[str],
-) -> dict[str, Any]:
-    """Extract the header and arm joint positions from an observation.
+def parse_proto_obs_header(blob: bytes) -> dict[str, int]:
+    """Extract the header from one observation frame.
 
-    Images are not decoded.
+    Images and arm positions are ignored.
 
     Args:
         blob (bytes): Observation payload packed by ``proto_util``.
-        active_arms (list[str]): Arm names in protocol order, for example
-            ``["left", "right"]``.
 
     Returns:
-        dict[str, Any]: Mapping with ``header`` holding ``secs`` and
-        ``nsecs``, and ``qpos`` holding the concatenated arm and gripper
-        positions or ``None``.
+        dict[str, int]: Mapping with ``secs`` and ``nsecs``.
 
     Raises:
         ValueError: If the frame lacks ``header``, ``secs`` or ``nsecs``.
@@ -340,41 +164,7 @@ def parse_proto_obs_header_qpos(
     hdr = frame["header"]
     if not isinstance(hdr, dict) or "secs" not in hdr or "nsecs" not in hdr:
         raise ValueError(f"observation header lacks secs/nsecs: {hdr!r}")
-    header = {"secs": int(hdr["secs"]), "nsecs": int(hdr["nsecs"])}
-
-    qpos = None
-    arms = frame.get("arm")
-    if isinstance(arms, dict) and all(name in arms for name in active_arms):
-        arm_parts = []
-        grip_parts = []
-        valid = True
-        for name in active_arms:
-            entry = arms[name]
-            pos_key = (
-                "pos"
-                if isinstance(entry, dict) and "pos" in entry
-                else "arm_pos"
-            )
-            if not isinstance(entry, dict) or pos_key not in entry:
-                valid = False
-                break
-            arm_parts.append(
-                np.asarray(entry[pos_key], dtype=np.float64).reshape(-1)
-            )
-            if "grip_pos" in entry:
-                grip_parts.append(
-                    np.asarray(
-                        entry["grip_pos"], dtype=np.float64
-                    ).reshape(-1)
-                )
-        if valid:
-            parts = arm_parts + (
-                grip_parts
-                if len(grip_parts) == len(active_arms)
-                else []
-            )
-            qpos = np.concatenate(parts, axis=0)
-    return {"header": header, "qpos": qpos}
+    return {"secs": int(hdr["secs"]), "nsecs": int(hdr["nsecs"])}
 
 
 def parse_inference_switch(blob: bytes) -> bool:
@@ -466,15 +256,11 @@ class JsonTrajectorySource:
 
     Attributes:
         path (str): Resolved path of the trajectory file.
-        source_h5 (str): Source recording name stored in the file.
         traj_key (str): Trajectory key, defaulting to the file stem.
-        action_space (str): Action space declared in the file.
         control_hz (float): Control frequency in Hz.
         active_arms (list[str]): Arm names in protocol order.
         arm_joints (list[int]): Joint count of each arm.
         grip_dim (list[int]): Gripper dimension of each arm.
-        joint_names (list[str] | None): Optional joint names.
-        init_qpos (np.ndarray | None): Optional initial joint positions.
         actions (np.ndarray): Absolute joint actions of shape ``(L, D)``.
         length (int): Number of steps in the trajectory.
         block_len (int): Number of steps in one published block.
@@ -500,23 +286,11 @@ class JsonTrajectorySource:
 
         data = json.loads(path.read_text(encoding="utf-8"))
         self.path = str(path)
-        self.source_h5 = str(data.get("source_h5", ""))
         self.traj_key = str(data.get("traj_key", path.stem))
-        self.action_space = str(data.get("action_space", "unknown"))
         self.control_hz = float(data["control_hz"])
         self.active_arms = [str(item) for item in data["active_arms"]]
         self.arm_joints = [int(item) for item in data["arm_joints"]]
         self.grip_dim = [int(item) for item in data["grip_dim"]]
-        self.joint_names = (
-            [str(item) for item in data["joint_names"]]
-            if data.get("joint_names")
-            else None
-        )
-        self.init_qpos = (
-            np.asarray(data["init_qpos"], dtype=np.float64)
-            if data.get("init_qpos") is not None
-            else None
-        )
 
         actions = np.asarray(data["actions"], dtype=np.float64)
         expected_dim = sum(self.arm_joints) + sum(self.grip_dim)
@@ -590,48 +364,14 @@ class StepPlanner:
         return start
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse command-line arguments.
-
-    All settings except the trajectory path come from the module-level
-    macros.
-
-    Args:
-        argv (list[str] | None): Argument list; ``None`` uses ``sys.argv``.
-
-    Returns:
-        argparse.Namespace: Parsed arguments with ``traj_json``.
-
-    Raises:
-        ValueError: If ``--traj-json`` is empty.
-    """
-    parser = argparse.ArgumentParser(
-        description=(
-            "Standalone JSON trajectory replay node using HexZenohNode "
-            "and proto_util with absolute joint targets."
-        )
-    )
-    parser.add_argument(
-        "--traj-json",
-        default=str(default_traj_json()),
-        help="Path of the fixed trajectory JSON file.",
-    )
-    args = parser.parse_args(argv)
-    if not args.traj_json:
-        raise ValueError(
-            "missing --traj-json or TRAJ_JSON at the top of the script"
-        )
-    return args
-
-
 def run_replay(
-    args: argparse.Namespace,
+    traj_json: str,
     ros_node: rclpy.node.Node,
 ) -> None:
     """Run the observation-driven replay loop.
 
     Args:
-        args (argparse.Namespace): Parsed command-line arguments.
+        traj_json (str): Path of the fixed trajectory JSON file.
         ros_node (rclpy.node.Node): ROS node used for lifecycle and
             logging.
 
@@ -639,32 +379,17 @@ def run_replay(
         TimeoutError: If no observation arrives before ``OBS_TIMEOUT``.
     """
     logger = ros_node.get_logger()
-    source = JsonTrajectorySource(args.traj_json, block_len=BLOCK_LEN)
+    source = JsonTrajectorySource(traj_json, block_len=BLOCK_LEN)
     planner = StepPlanner(source.length, stride=STRIDE)
 
-    obs_key = key_expr(OBS_TOPIC, KEY_PREFIX)
-    inference_key = key_expr(INFERENCE_TOPIC, KEY_PREFIX)
-    joint_key = key_expr(JOINT_TOPIC, KEY_PREFIX)
-    check_keys((obs_key, inference_key, joint_key))
-
-    zenoh_cfg = build_zenoh_config(
-        mode=ZENOH_MODE,
-        connect=ZENOH_CONNECT,
-        listen=ZENOH_LISTEN,
-        config_file=ZENOH_CONFIG,
-    )
-    zenoh_node = ProtoNode(zenoh_cfg)
+    zenoh_node = HexZenohNode()
     zenoh_node.start()
 
-    obs_slot = ProtoHeaderObsSlot(source.active_arms)
+    obs_slot = HeaderObsSlot()
     inference_slot = LatestBytesSlot()
-    zenoh_node.create_sub(obs_key, obs_slot.put)
-    zenoh_node.create_sub(inference_key, inference_slot.put)
-    zenoh_node.create_pub(
-        joint_key,
-        congestion_control=zenoh.CongestionControl.BLOCK,
-        express=bool(ZENOH_EXPRESS),
-    )
+    zenoh_node.create_sub(OBS_TOPIC, obs_slot.put)
+    zenoh_node.create_sub(INFERENCE_TOPIC, inference_slot.put)
+    zenoh_node.create_pub(JOINT_TOPIC)
 
     logger.info(
         f"[replay] JSON={source.path}\n"
@@ -672,8 +397,8 @@ def run_replay(
         f"@ {source.control_hz:g} Hz, block T={source.block_len}, "
         f"observation driven (stride={planner.stride})\n"
         "         protocol: HexZenohNode + proto_util (abs / pos)\n"
-        f"         subscribe {obs_key} (switch {inference_key}) -> "
-        f"publish {joint_key}"
+        f"         subscribe {OBS_TOPIC} (switch {INFERENCE_TOPIC}) -> "
+        f"publish {JOINT_TOPIC}"
     )
 
     inference_enabled = True
@@ -698,8 +423,8 @@ def run_replay(
                         )
                     inference_enabled = new_enabled
 
-            obs = obs_slot.take()
-            if obs is None:
+            header = obs_slot.take()
+            if header is None:
                 if time.monotonic() > deadline:
                     raise TimeoutError(
                         f"{OBS_TIMEOUT:g}s without a new observation "
@@ -716,7 +441,6 @@ def run_replay(
             if start is None:
                 break
 
-            header = obs["header"]
             blk = source.block(start)
             payload = encode_proto_action(
                 blk,
@@ -726,7 +450,7 @@ def run_replay(
                 grip_dim=source.grip_dim,
                 control_hz=source.control_hz,
             )
-            zenoh_node.pub(joint_key, payload)
+            zenoh_node.pub(JOINT_TOPIC, payload)
             published += 1
             if published == 1 or published % 20 == 0:
                 logger.info(
@@ -745,20 +469,23 @@ def run_replay(
         zenoh_node.close()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the replay node until completion or interruption.
-
-    Args:
-        argv (list[str] | None): Argument list; ``None`` uses ``sys.argv``.
-
-    Returns:
-        int: Process exit code, ``0`` on normal return.
-    """
-    args = parse_args(argv)
+def main() -> None:
+    """Run the replay node until completion or interruption."""
     rclpy.init()
     ros_node = rclpy.node.Node("dual_manip_fold_towel_replay")
+    logger = ros_node.get_logger()
     try:
-        run_replay(args, ros_node)
+        ros_node.declare_parameter("traj_json", "")
+        traj_json = str(
+            ros_node.get_parameter("traj_json").value
+        ).strip()
+        if not traj_json:
+            logger.error("missing ROS parameter 'traj_json'")
+            return
+        try:
+            run_replay(traj_json, ros_node)
+        except (FileNotFoundError, ValueError, TimeoutError) as error:
+            logger.error(str(error))
     finally:
         try:
             ros_node.destroy_node()

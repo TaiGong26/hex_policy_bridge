@@ -19,7 +19,6 @@ import sys
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.actions import ExecuteProcess
 from launch.actions import GroupAction
 from launch.actions import IncludeLaunchDescription
 from launch.conditions import IfCondition
@@ -27,6 +26,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PathJoinSubstitution
 from launch.substitutions import PythonExpression
+from launch_ros.actions import Node
 from launch_ros.actions import PushRosNamespace
 from launch_ros.substitutions import FindPackageShare
 
@@ -122,19 +122,21 @@ def generate_launch_description():
     )
     test_group = GroupAction(
         [
-            ExecuteProcess(
-                cmd=[
-                    sys.executable,
+            Node(
+                executable=sys.executable,
+                arguments=[
                     PathJoinSubstitution(
                         [client_pkg_path, "test",
                          "test_dual_manip_fold_towel.py"]),
-                    "--traj-json",
-                    PathJoinSubstitution(
-                        [client_pkg_path, "traj",
-                         "traj_daul_manip_fold_towel.json"]),
                 ],
+                name="dual_manip_fold_towel_replay",
                 output="screen",
                 emulate_tty=True,
+                parameters=[{
+                    "traj_json": PathJoinSubstitution(
+                        [client_pkg_path, "traj",
+                         "traj_daul_manip_fold_towel.json"]),
+                }],
             )
         ],
         condition=IfCondition(LaunchConfiguration("test")),
