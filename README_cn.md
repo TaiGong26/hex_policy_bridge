@@ -19,18 +19,18 @@
 
 ## 1. 包的简介
 
-`hex_ros_policy_client` 是面向双臂机器人的模仿学习策略部署客户端，**目前仅支持双臂配置**。它的核心思想是把机器人 ROS 设备话题与模型侧 Zenoh 通信解耦，让客户端负责设备接入、观测组装、动作执行和状态管理，模型侧只关心观测帧与动作块协议。主要特性如下：
+`hex_ros_policy_client` 是面向双臂机器人的模仿学习策略部署客户端，**目前仅支持双臂配置**。它的核心思想是把机器人 ROS 设备话题与 policy server 的 Zenoh 通信解耦，让客户端负责设备接入、观测组装、动作执行和状态管理，policy server 只关心观测帧与动作块协议。主要特性如下：
 
 1. **双臂策略部署**：支持左右双臂的设备接入和控制下发，当前只接受双臂配置。
-2. **观测发布**：从外部相机 JPEG 压缩话题和双臂状态组装观测，通过 Zenoh 发布给模型侧；相机由外部链路完成采样、处理并输出压缩图像，本包只透传，不做相机驱动或重编码。
-3. **动作块执行**：接收模型侧动作块，按时间戳拆成目标点并在时间窗内加权混合，再转换为双臂控制命令下发。
+2. **观测发布**：从外部相机 JPEG 压缩话题和双臂状态组装观测，通过 Zenoh 发布给 policy server；相机由外部链路完成采样、处理并输出压缩图像，本包只透传，不做相机驱动或重编码。
+3. **动作块执行**：接收 policy server 动作块，按时间戳拆成目标点并在时间窗内加权混合，再转换为双臂控制命令下发。
 4. **状态机与安全回稳**：以稳定位为安全休止位，管理设备就绪、回稳、等待、运行和退出；任务结束清空队列并回稳。
 5. **设备表与回放测试**：用 YAML 设备表声明双臂、相机、话题和限值，换机器人通常不需要改代码；内置固定轨迹回放测试节点，用于验证观测与动作块链路。
 6. **两个 launch**：
-    - `dual_manip_policy_bringup.launch.py` 一键启动左右臂驱动、键盘节点和策略客户端，`test:=true` 时附带回放测试节点，不启动相机；
-    - `dual_manip_policy_client.launch.py` 只启动策略客户端节点，用于已单独启动设备节点或只做模型联调的场景。
+    - `dual_manip_policy_bringup.launch.py` 一键启动左右臂驱动、键盘节点和 policy client，`test:=true` 时附带回放测试节点，不启动相机；
+    - `dual_manip_policy_client.launch.py` 只启动 policy client 节点，用于已单独启动设备节点或只做 policy server 联调的场景。
 
-整体设计将 ROS 设备接入、观测组装、动作执行和 Zenoh 传输分离，模型侧只需按协议收发观测与动作块，无需关心机器人驱动和 ROS 话题细节。本包支持 **ROS 2 Humble**。
+整体设计将 ROS 设备接入、观测组装、动作执行和 Zenoh 传输分离，policy server 只需按协议收发观测与动作块，无需关心机器人驱动和 ROS 话题细节。本包支持 **ROS 2 Humble**。
 
 ---
 
@@ -88,9 +88,9 @@ source install/setup.bash
    ```
    - 正常推理任务运行时使用 `test:=false`
    - 回放测试时使用 `test:=true`，bringup 会同时启动回放测试节点。launch 参数见[参数说明](#6-参数说明)。
-3. **启动模型推理**：正常运行时启动 Zenoh 模型推理；
-    - 如果启用了 replay（第 2 步加了 `test:=true` 或单独启动了回放测试节点），不要再启动模型推理，避免两个对端同时向 `action_topic` 发送动作块
-    - 如果你想知道客户端与模型侧如何通过 Zenoh 通信，以及如何对接自己的 policy server，请参考 [4. 策略通信](#4-策略通信)。
+3. **启动 policy server**：正常运行时启动 policy server；
+    - 如果启用了 replay（第 2 步加了 `test:=true` 或单独启动了回放测试节点），不要再启动 policy server，避免两个对端同时向 `action_topic` 发送动作块
+    - 如果你想知道 policy client 与 policy server 如何通过 Zenoh 通信，以及如何对接自己的 policy server，请参考 [4. 策略通信](#4-策略通信)。
 
 启动成功后，按 [2.3 使用流程](#23-使用流程) 接受机器人并开始任务。
 
@@ -108,7 +108,7 @@ source install/setup.bash
     - 在 `WAITING` 下按 `b`（`key_start`）进入 `RUNNING`。
     - 客户端按 `rate_obs_pub` 发布观测，并在 `inference_topic` 上发布 `inference_enabled=true`；其他状态下该开关为 `false`。
 4. **接收动作块**
-    - 模型侧（或回放测试节点）通过 `action_topic` 发送动作块（action chunk），包含观测帧 `header`、单步间隔 `chunk_step_interval_ms`、动作模式和左右臂/夹爪动作序列。
+    - policy server（或回放测试节点）通过 `action_topic` 发送动作块（action chunk），包含观测帧 `header`、单步间隔 `chunk_step_interval_ms`、动作模式和左右臂/夹爪动作序列。
     - 动作块必须原样带回触发本次推理的观测 `header`；观测 `header` 由观测处理类的策略决定（见 `pipeline/observation/`，当前策略取主相机时间），不是客户端当前时间。
     - 夹爪动作是归一化值，不是物理开合量。
     - 客户端按动作模式还原绝对目标（`abs` 直接使用，`delta` / `diff` 基于观测锚点还原），再按单步间隔拆成带时间戳的目标点；当前只接受 `arm_ctrl_mode="pos"`。
@@ -152,7 +152,7 @@ source install/setup.bash
 
 - `init_timeout_s` 只约束设备与键盘采样到齐。到齐之后等待接受键不设时限。
 
-- 结束任务会清空该 episode 积累的一切：动作窗口、锁定的步长、锚点观测，以及无任务期间模型发来的动作块。
+- 结束任务会清空该 episode 积累的一切：动作窗口、锁定的步长、锚点观测，以及无任务期间 policy server 发来的动作块。
 
 ---
 
@@ -161,7 +161,7 @@ source install/setup.bash
 本包由节点入口、设备端点、观测/动作流水线、策略中间件和工具模块组成。
 
 ### 架构与模块职责
-本包只有一个 ROS 节点 `dual_manip_policy_bringup`，由 `DualManipPolicyClient` 统一调度：每拍从 `DualManipRobot` 读取左右臂状态和相机帧，在 `RUNNING` 下由 `PrimaryAssembler` 组装观测并经 `PolicyMiddleware` 发布；同时取出模型侧返回的动作块，交给 `ActionWindow` 计算控制目标，再经 `DualManipRobot` 下发到机械臂控制话题。
+本包只有一个 ROS 节点 `dual_manip_policy_bringup`，由 `DualManipPolicyClient` 统一调度：每拍从 `DualManipRobot` 读取左右臂状态和相机帧，在 `RUNNING` 下由 `PrimaryAssembler` 组装观测并经 `PolicyMiddleware` 发布；同时取出 policy server 返回的动作块，交给 `ActionWindow` 计算控制目标，再经 `DualManipRobot` 下发到机械臂控制话题。
 
 1. **启动入口** `core/dual_manip/dual_manip_policy_bringup.py`
    - 创建 `DataInterface`、`PrimaryAssembler`、`ActionWindow` 和 `DualManipPolicyClient`。
@@ -177,7 +177,7 @@ source install/setup.bash
    - `camera_device.py`：订阅并透传 JPEG 压缩图像话题，不做图像处理。
 5. **观测组装** `pipeline/observation/`
    - 保存相机和机械臂历史样本。
-   - 按主相机时间戳对齐并插值，生成一帧供模型侧使用的观测数据。
+   - 按主相机时间戳对齐并插值，生成一帧供 policy server 使用的观测数据。
 6. **动作执行** `pipeline/action/`
    - 把动作块还原为绝对目标，并按时间戳拆成目标点。
    - 在时间窗内按新旧加权平均，得到当前控制目标。
@@ -253,7 +253,7 @@ hex_ros_policy_client/
 
 ## 4. 策略通信
 
-客户端通过 [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) 的 `HexZenohNode` 与模型侧在三条 Zenoh 键上通信。帧结构、字段语义以及 `pack` / `unpack` / `check_frame` 的用法以 [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) 仓库的 `docs/policy_protocol.md` 为准，本章只说明本包的通信行为和 policy server 对接方式。
+客户端通过 [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) 的 `HexZenohNode` 与 policy server 在三条 Zenoh 键上通信。帧结构、字段语义以及 `pack` / `unpack` / `check_frame` 的用法以 [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) 仓库的 `docs/policy_protocol.md` 为准，本章只说明本包的通信行为和 policy server 对接方式。
 
 #### 通信键
 
@@ -261,18 +261,20 @@ hex_ros_policy_client/
 |---|---|---|---|---|
 | 发布 | `observation_topic` | `policy/dual/observation` | `ObservationFrame` | 仅在 `RUNNING` 状态下按 `rate_obs_pub` 发布 |
 | 发布 | `inference_topic` | `policy/dual/inference` | `InferenceFrame` | 按 `rate_obs_pub` 发布；仅 `RUNNING` 时 `inference_enabled=true` |
-| 订阅 | `action_topic` | `policy/dual/action` | `DualArmActionManipFrame` | 接收模型动作块；非 `RUNNING` 时按 `rate_rtc` 清空队列 |
+| 订阅 | `action_topic` | `policy/dual/action` | `DualArmActionManipFrame` | 接收 policy server 动作块；非 `RUNNING` 时按 `rate_rtc` 清空队列 |
 
-- 三条键由 `config/ros2/dual_manip_policy_client.yaml` 配置，模型侧必须使用相同键名。
+- 三条键由 `config/ros2/dual_manip_policy_client.yaml` 配置，policy server 必须使用相同键名。
+- 观测帧的 `camera` 键取自设备表 `cameras` 段的设备名（当前默认表为 `overhead`、`left_wrist`、`right_wrist`），`arm` 键取自 `arms` 段的设备名（默认 `left`、`right`）；动作块的 `arm` / `grip` 键必须与 `arms` 段的设备名一致。
 - 观测帧 `header` 由观测处理类的策略决定（见 `pipeline/observation/`，当前策略取主相机时间），不是客户端当前时间；动作块必须原样带回触发本次推理的观测 `header`，不能重新生成时间戳。
-- 观测帧图像中的 `width` / `height` 字段暂不使用，客户端固定发送 `0`；模型侧不要依赖这两个字段，需要时请从 JPEG 头部解析。
+- 观测帧图像中的 `width` / `height` 字段暂不使用，客户端固定发送 `0`；policy server 不要依赖这两个字段，需要时请从 JPEG 头部解析。
 - `inference_enabled=false` 时客户端不发布观测；非 `RUNNING` 状态下收到的动作块会被周期清空。
 
 #### 动作块接收规则
 
 - 当前只接受 `arm_ctrl_mode="pos"`；
     - `action_mode` 支持 `abs`、`delta`、`diff`
-    - 策略服务在增量模式（`delta` / `diff`）下传递的 `header` 与本地已发布观测历史缓存的时间差不得超过 `state_match_tolerance`；超过时丢弃该动作块，绝对模式不使用该容差。
+    - policy server 在增量模式（`delta` / `diff`）下传递的 `header` 与本地已发布观测历史缓存的时间差不得超过 `state_match_tolerance`；超过时丢弃该动作块，绝对模式不使用该容差。
+- 动作块中的 `arm` / `grip` 键必须与设备表 `arms` 段的设备名一致；不一致时 `abs` 动作块会在路由阶段被丢弃（`[ctrl.route/unknown_device]`），`delta` / `diff` 动作块还会因找不到观测锚点被丢弃（`[chunk.push/invalid]`）。
 - `chunk_step_interval_ms` 是单个 action chunk 中相邻 action 之间的时间间隔 [ms]，按 `round(1000 / 控制频率)` 计算（如 30 Hz 对应 33 ms）；每个 episode 的首个有效动作块会锁定该值，后续块修改不会生效。
 - 夹爪动作是归一化值，不是物理开合量；设备表 `grip_cfg.lim_pos` 把 `[-1, 1]` 映射到物理位置，`0` 不是设备表里的稳定位 `0.5`。
 - 动作块队列最多保存 100 帧；多个动作块在时间上重叠时，由动作窗口按时间拆分并按新旧权重混合，新块不需要等待旧块执行完。
@@ -287,7 +289,7 @@ hex_ros_policy_client/
 
 #### 通信示例
 
-`test/test_dual_manip_fold_towel.py` 中的 `run_replay()` 与 `encode_proto_action()` 使用相同的收发和组帧逻辑；其中 `encode_proto_action()` 演示了如何把 `(T, D)` 动作数组按臂和夹爪拆成 `(steps, dof)` 矩阵。下面是最小自包含示例（模型输出用占位矩阵代替）：
+`test/test_dual_manip_fold_towel.py` 中的 `run_replay()` 与 `encode_proto_action()` 使用相同的收发和组帧逻辑；其中 `encode_proto_action()` 演示了如何把 `(T, D)` 动作数组按臂和夹爪拆成 `(steps, dof)` 矩阵。下面是最小自包含示例（policy server 输出用占位矩阵代替）：
 
 ```python
 from hex_util_zenoh import HexZenohNode
@@ -335,7 +337,7 @@ def on_observation(payload: bytes) -> None:
         return
     obs = unpack(payload)
     check_frame(obs, ObservationFrame)
-    # 用模型输出替换这里的示例矩阵，形状为 (steps, dof)；8 步为示例块长
+    # 用 policy server 输出替换这里的示例矩阵，形状为 (steps, dof)；8 步为示例块长
     arm_steps = {
         "left": [[0.0, -1.5, 3.0, 0.0, 0.0, 0.0] for _ in range(8)],
         "right": [[0.0, -1.5, 3.0, 0.0, 0.0, 0.0] for _ in range(8)],
@@ -369,6 +371,30 @@ ros2 launch hex_ros_policy_client dual_manip_policy_bringup.launch.py \
 ```
 
 bringup 会传入包内轨迹；回放节点固定使用 `BLOCK_LEN=8`、`STRIDE=1`、`OBS_TIMEOUT=1800.0`、`PROTO_ACTION_MODE=abs`、`PROTO_ARM_CTRL_MODE=pos`，每收到一帧新观测且 `inference_enabled=true` 时发布一个动作块；`rclpy` 只负责 `traj_json` 参数、日志和生命周期。
+
+#### 自定义观测处理与动作块
+
+这是高级自定义行为，需要修改包内源码并重新编译/安装；普通使用只需使用默认的 `PrimaryAssembler` 与 `ActionWindow`，并修改设备表和参数 YAML。`core/dual_manip/dual_manip_policy_bringup.py` 是组装入口，负责创建观测处理对象和动作块处理对象并传给 `DualManipPolicyClient`。
+
+1. **观测处理**
+    - 继承 `hex_ros_policy_client.pipeline.observation.BaseAssembler`，实现 `get_obs() -> DeviceObservationFrame | None`，返回带有 `stamp_ns`、`camera` 和 `arm` 的帧。
+    - 可直接使用基类提供的 `push_camera()`、`push_arm()`、`reset()`、`arrived_names()`、`sample_ages()`，以及 `_camera_at()`、`_arm_at()` 等辅助方法。
+    - 可参考现有的 `PrimaryAssembler` 和 `BiasAssembler` 实现。
+    - 在 `dual_manip_policy_bringup.py` 中用自定义类替换 `PrimaryAssembler(...)`。
+2. **主相机名**
+    - 默认的 `PrimaryAssembler` 在 `dual_manip_policy_bringup.py` 中写死 `primary_camera="overhead"`，当前没有对应的 ROS 参数或 launch 参数。
+    - 如果设备表修改了 `overhead` 这个 camera key，需要同步修改该参数为新 key。
+    - 如果需要其他对齐策略，改用自定义观测处理类。
+3. **动作块处理**
+    - 继承 `hex_ros_policy_client.pipeline.action.ActionBase`，实现 `push_chunk(chunk: dict) -> bool` 和 `get_target(query_offset_ns: int | None = None) -> ControlIntent | None`。
+    - 可使用基类提供的 `push_obs()`、`_match_reference_state()` 和 `reset()` 管理观测锚点缓存。
+    - 返回的 `ControlIntent` 中 `arm` / `grip` 的设备名必须与设备表 `arms` 段一致。
+    - 在 `dual_manip_policy_bringup.py` 中用自定义类替换 `ActionWindow(...)`。
+    - 如果只需要调整时间窗参数，可直接修改 `ActionWindowParam` 的 `window_steps`、`queue_capacity`、`decay` 和 `state_match_tolerance_ns`；默认 `ActionWindow` 当前只接受 `arm_ctrl_mode="pos"`。
+4. **接口与协议约束**
+    - 观测处理需要保持客户端调用的接口：`push_camera()`、`push_arm()`、`get_obs()`、`sample_ages()`、`arrived_names()`、`reset()`。
+    - 动作块处理需要保持客户端调用的接口：`push_chunk()`、`push_obs()`、`get_target()`、`reset()`。
+    - 如果自定义观测的 `header` 策略或动作块协议语义发生变化，policy server 和动作块发送方必须按相同策略配合。
 
 ---
 
@@ -407,7 +433,7 @@ bringup 会传入包内轨迹；回放节点固定使用 `BLOCK_LEN=8`、`STRIDE
 | `max_episode_s` | `0.0` | 单次任务最长时长 [s]，`0` 表示不限 |
 | `max_sample_age_ms` | `100.0` | 观测源样本基础年龄上限 [ms]；`RUNNING` 下任一设备或相机最新样本年龄超过 5 倍该值时告警并暂停控制下发，详见配置注释 |
 | `camera_sync_tolerance_ms` | `40.0` | 当前观测对齐策略（以主相机为基准，当前为 `overhead`）下主相机与其他相机允许的最大时间误差 [ms]，详见配置注释 |
-| `state_match_tolerance` | `40.0` | 策略服务在增量模式（`delta`/`diff`）下传递的 `header` 与本地已发布观测历史缓存允许的最大时间误差 [ms]，用于还原绝对控制指令，详见配置注释 |
+| `state_match_tolerance` | `40.0` | policy server 在增量模式（`delta`/`diff`）下传递的 `header` 与本地已发布观测历史缓存允许的最大时间误差 [ms]，用于还原绝对控制指令，详见配置注释 |
 | `observation_topic` | `policy/dual/observation` | 观测链路的 Zenoh 键名 |
 | `inference_topic` | `policy/dual/inference` | 使能链路的 Zenoh 键名 |
 | `action_topic` | `policy/dual/action` | 动作块链路的 Zenoh 键名 |
@@ -434,7 +460,7 @@ bringup 会传入包内轨迹；回放节点固定使用 `BLOCK_LEN=8`、`STRIDE
 ### 设备表
 
 `config/ros2/dual_manip_devices.yaml` 声明 `cameras` 与 `arms` 两个段。
-段内设备名同时就是模型侧的字段名。
+段内设备名同时就是 policy server 使用的字段名：`cameras` 下的设备名对应观测帧 `camera` 的键，`arms` 下的设备名对应观测帧 `arm` 及动作块 `arm` / `grip` 的键；动作块中的 `arm` / `grip` 键必须与 `arms` 段的设备名一致。
 
 ```yaml
 cameras:
@@ -491,7 +517,7 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 ```
 
 - 用 `ros2 topic list/echo/hz` 确认 `<arm>/manip_state`、`<camera>/image_color_raw/compressed`、`teleop_keyboard_state`、`<arm>/manip_ctrl` 正常。
-- 模型侧用 `HexZenohNode()` 订阅 `policy/dual/observation`、`policy/dual/inference`，发布 `policy/dual/action`；键名由 `observation_topic`、`inference_topic`、`action_topic` 配置。
+- policy server 用 `HexZenohNode()` 订阅 `policy/dual/observation`、`policy/dual/inference`，发布 `policy/dual/action`；键名由 `observation_topic`、`inference_topic`、`action_topic` 配置。
 - `inference_enabled` 仅 `RUNNING` 为 `true`；状态见日志 `entering state <STATE>`。
 
 ### CSV 录制

@@ -19,18 +19,18 @@
 
 ## 1. Overview
 
-`hex_ros_policy_client` is an imitation-learning policy deployment client for dual-arm robots, **currently supporting dual-arm configurations only**. Its core idea is to decouple robot ROS device topics from model-side Zenoh communication, so that the client handles device access, observation assembly, action execution and state management, while the model side only deals with observation frames and the action chunk protocol. Main features:
+`hex_ros_policy_client` is an imitation-learning policy deployment client for dual-arm robots, **currently supporting dual-arm configurations only**. Its core idea is to decouple robot ROS device topics from Zenoh communication with the policy server, so that the policy client handles device access, observation assembly, action execution and state management, while the policy server only deals with observation frames and the action chunk protocol. Main features:
 
 1. **Dual-arm policy deployment**: Supports device access and control dispatch for both left and right arms; currently only dual-arm configurations are accepted.
-2. **Observation publishing**: Assembles observations from external camera JPEG compressed topics and dual-arm states, and publishes them to the model side over Zenoh. Cameras are sampled, processed and output as compressed images by an external pipeline; this package only forwards them and does not perform camera driver work or re-encoding.
-3. **Action chunk execution**: Receives action chunks from the model side, splits them into target points by timestamp, blends them with weights inside a time window, and converts them into dual-arm control commands.
+2. **Observation publishing**: Assembles observations from external camera JPEG compressed topics and dual-arm states, and publishes them to the policy server over Zenoh. Cameras are sampled, processed and output as compressed images by an external pipeline; this package only forwards them and does not perform camera driver work or re-encoding.
+3. **Action chunk execution**: Receives action chunks from the policy server, splits them into target points by timestamp, blends them with weights inside a time window, and converts them into dual-arm control commands.
 4. **State machine and safe return-to-stable**: Uses the stable pose as the safe resting pose and manages device readiness, return-to-stable, waiting, running and exit; clears queues and returns to the stable pose when a task ends.
 5. **Device table and replay test**: Declares both arms, cameras, topics and limits in a YAML device table, so changing robots usually requires no code changes; includes a fixed-trajectory replay test node for verifying the observation and action chunk chain.
 6. **Two launch files**:
     - `dual_manip_policy_bringup.launch.py` starts the left/right arm drivers, the keyboard node and the policy client in one command; with `test:=true` it also starts the replay test node; it does not start cameras.
-    - `dual_manip_policy_client.launch.py` starts only the policy client node, for scenarios where device nodes are already started separately or only model integration is needed.
+    - `dual_manip_policy_client.launch.py` starts only the policy client node, for scenarios where device nodes are already started separately or only policy server integration is needed.
 
-The overall design separates ROS device access, observation assembly, action execution and Zenoh transport. The model side only needs to send and receive observations and action chunks according to the protocol, without worrying about robot drivers or ROS topic details. This package supports **ROS 2 Humble**.
+The overall design separates ROS device access, observation assembly, action execution and Zenoh transport. The policy server only needs to send and receive observations and action chunks according to the protocol, without worrying about robot drivers or ROS topic details. This package supports **ROS 2 Humble**.
 
 ---
 
@@ -88,9 +88,9 @@ source install/setup.bash
    ```
    - Use `test:=false` for normal inference tasks.
    - Use `test:=true` for replay tests; bringup will also start the replay test node. See [Parameter Reference](#6-parameter-reference) for launch arguments.
-3. **Start model inference**: Start Zenoh model inference for normal operation.
-    - If replay is enabled (step 2 used `test:=true`, or a replay test node was started separately), do not start model inference as well, to avoid two peers sending action chunks to `action_topic` at the same time.
-    - For details on how the client and model side communicate over Zenoh, and how to integrate your own policy server, see [4. Policy Communication](#4-policy-communication).
+3. **Start the policy server**: Start the policy server for normal operation.
+    - If replay is enabled (step 2 used `test:=true`, or a replay test node was started separately), do not start the policy server as well, to avoid two peers sending action chunks to `action_topic` at the same time.
+    - For details on how the policy client and policy server communicate over Zenoh, and how to integrate your own policy server, see [4. Policy Communication](#4-policy-communication).
 
 After a successful launch, follow [2.3 Usage Flow](#23-usage-flow) to accept the robot and start a task.
 
@@ -108,7 +108,7 @@ The following flow applies after bringup has started (including the replay test 
     - In `WAITING`, press `b` (`key_start`) to enter `RUNNING`.
     - The client publishes observations at `rate_obs_pub` and publishes `inference_enabled=true` on `inference_topic`; in other states this switch is `false`.
 4. **Receive action chunks**
-    - The model side (or replay test node) sends an action chunk over `action_topic`, containing the observation frame `header`, step interval `chunk_step_interval_ms`, action mode, and left/right arm and gripper action sequences.
+    - The policy server (or replay test node) sends an action chunk over `action_topic`, containing the observation frame `header`, step interval `chunk_step_interval_ms`, action mode, and left/right arm and gripper action sequences.
     - The action chunk must carry back the `header` of the observation that triggered inference unchanged; the observation `header` is determined by the observation-processing class strategy (see `pipeline/observation/`; the current strategy uses the primary camera timestamp), not the client's current time.
     - Gripper actions are normalized values, not physical opening amounts.
     - The client restores absolute targets according to the action mode (`abs` is used directly; `delta` / `diff` are restored using observation anchors), then splits them into timestamped target points by the step interval; currently only `arm_ctrl_mode="pos"` is accepted.
@@ -151,7 +151,7 @@ The node subscribes to `teleop_keyboard_state` and responds to **press edges**; 
 | `q` | Any | Request exit and release the node, without additional homing motion |
 
 - `init_timeout_s` only constrains the arrival of device and keyboard samples. After they are ready, waiting for the accept key has no time limit.
-- Ending a task clears everything accumulated in that episode: the action window, the locked step interval, anchor observations, and action chunks sent by the model while no task was active.
+- Ending a task clears everything accumulated in that episode: the action window, the locked step interval, anchor observations, and action chunks sent by the policy server while no task was active.
 
 ---
 
@@ -161,7 +161,7 @@ This package consists of the node entry point, device endpoints, observation/act
 
 ### Architecture and Module Responsibilities
 
-The package has only one ROS node, `dual_manip_policy_bringup`, scheduled by `DualManipPolicyClient`: on each tick it reads the left/right arm states and camera frames from `DualManipRobot`; in `RUNNING`, `PrimaryAssembler` assembles observations that are published through `PolicyMiddleware`; it also takes action chunks returned by the model side, passes them to `ActionWindow` to compute control targets, and dispatches them to the arm control topics through `DualManipRobot`.
+The package has only one ROS node, `dual_manip_policy_bringup`, scheduled by `DualManipPolicyClient`: on each tick it reads the left/right arm states and camera frames from `DualManipRobot`; in `RUNNING`, `PrimaryAssembler` assembles observations that are published through `PolicyMiddleware`; it also takes action chunks returned by the policy server, passes them to `ActionWindow` to compute control targets, and dispatches them to the arm control topics through `DualManipRobot`.
 
 1. **Startup entry** `core/dual_manip/dual_manip_policy_bringup.py`
    - Creates `DataInterface`, `PrimaryAssembler`, `ActionWindow` and `DualManipPolicyClient`.
@@ -177,7 +177,7 @@ The package has only one ROS node, `dual_manip_policy_bringup`, scheduled by `Du
    - `camera_device.py`: Subscribes to and forwards the JPEG compressed image topic without image processing.
 5. **Observation assembly** `pipeline/observation/`
    - Stores camera and arm history samples.
-   - Aligns and interpolates by the primary camera timestamp to generate one observation frame for the model side.
+   - Aligns and interpolates by the primary camera timestamp to generate one observation frame for the policy server.
 6. **Action execution** `pipeline/action/`
    - Restores action chunks to absolute targets and splits them into target points by timestamp.
    - Computes the current control target by recency-weighted averaging inside a time window.
@@ -253,7 +253,7 @@ hex_ros_policy_client/
 
 ## 4. Policy Communication
 
-The client communicates with the model side over three Zenoh keys using `HexZenohNode` from [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh). For frame structures, field semantics, and usage of `pack` / `unpack` / `check_frame`, refer to `docs/policy_protocol.md` in the [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) repository. This chapter only describes the communication behavior of this package and how to integrate a policy server.
+The policy client communicates with the policy server over three Zenoh keys using `HexZenohNode` from [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh). For frame structures, field semantics, and usage of `pack` / `unpack` / `check_frame`, refer to `docs/policy_protocol.md` in the [hex_util_zenoh](https://github.com/hexfellow/hex_util_zenoh) repository. This chapter only describes the communication behavior of this package and how to integrate a policy server.
 
 #### Communication Keys
 
@@ -261,11 +261,12 @@ The client communicates with the model side over three Zenoh keys using `HexZeno
 |---|---|---|---|---|
 | Published | `observation_topic` | `policy/dual/observation` | `ObservationFrame` | Published at `rate_obs_pub` only in `RUNNING` |
 | Published | `inference_topic` | `policy/dual/inference` | `InferenceFrame` | Published at `rate_obs_pub`; `inference_enabled=true` only in `RUNNING` |
-| Subscribed | `action_topic` | `policy/dual/action` | `DualArmActionManipFrame` | Receives model action chunks; clears the queue at `rate_rtc` outside `RUNNING` |
+| Subscribed | `action_topic` | `policy/dual/action` | `DualArmActionManipFrame` | Receives policy server action chunks; clears the queue at `rate_rtc` outside `RUNNING` |
 
-- The three keys are configured in `config/ros2/dual_manip_policy_client.yaml`; the model side must use the same key names.
+- The three keys are configured in `config/ros2/dual_manip_policy_client.yaml`; the policy server must use the same key names.
+- The observation frame `camera` keys are the device names under `cameras` in the device table (the current default table uses `overhead`, `left_wrist`, and `right_wrist`), and its `arm` keys are the device names under `arms` (default `left`, `right`); the action chunk `arm` / `grip` keys must match the device names under `arms`.
 - The observation frame `header` is determined by the observation-processing class strategy (see `pipeline/observation/`; the current strategy uses the primary camera timestamp), not the client's current time; the action chunk must carry back the `header` of the observation that triggered inference unchanged and must not regenerate the timestamp.
-- The image `width` / `height` fields in observation frames are currently unused; the client always sends `0`. The model side should not rely on these fields and should parse them from the JPEG header if needed.
+- The image `width` / `height` fields in observation frames are currently unused; the client always sends `0`. The policy server should not rely on these fields and should parse them from the JPEG header if needed.
 - When `inference_enabled=false`, the client does not publish observations; action chunks received outside `RUNNING` are periodically cleared.
 
 #### Action Chunk Receiving Rules
@@ -273,6 +274,7 @@ The client communicates with the model side over three Zenoh keys using `HexZeno
 - Currently only `arm_ctrl_mode="pos"` is accepted.
     - `action_mode` supports `abs`, `delta` and `diff`.
     - In incremental modes (`delta` / `diff`), the time difference between the `header` sent by the policy server and the locally cached published observation history must not exceed `state_match_tolerance`; otherwise the action chunk is dropped. Absolute modes do not use this tolerance.
+- The `arm` / `grip` keys in an action chunk must match the device names under `arms` in the device table; on mismatch, `abs` chunks are dropped during routing (`[ctrl.route/unknown_device]`), and `delta` / `diff` chunks are also dropped because no observation anchor is found (`[chunk.push/invalid]`).
 - `chunk_step_interval_ms` is the time interval [ms] between adjacent actions in a single action chunk, computed as `round(1000 / control frequency)` (for example, 33 ms at 30 Hz); the first valid action chunk of each episode locks this value, and later changes have no effect.
 - Gripper actions are normalized values, not physical opening amounts; `grip_cfg.lim_pos` in the device table maps `[-1, 1]` to physical positions, and `0` is not the stable `0.5` in the device table.
 - The action chunk queue holds at most 100 frames; when multiple action chunks overlap in time, the action window splits and blends them by recency weight, so new chunks do not need to wait for old chunks to finish.
@@ -287,7 +289,7 @@ The client communicates with the model side over three Zenoh keys using `HexZeno
 
 #### Communication Example
 
-`run_replay()` and `encode_proto_action()` in `test/test_dual_manip_fold_towel.py` use the same send/receive and frame-building logic; `encode_proto_action()` demonstrates how to split a `(T, D)` action array into per-arm and per-gripper `(steps, dof)` matrices. Below is a minimal self-contained example (model outputs are replaced with placeholder matrices):
+`run_replay()` and `encode_proto_action()` in `test/test_dual_manip_fold_towel.py` use the same send/receive and frame-building logic; `encode_proto_action()` demonstrates how to split a `(T, D)` action array into per-arm and per-gripper `(steps, dof)` matrices. Below is a minimal self-contained example (policy server outputs are replaced with placeholder matrices):
 
 ```python
 from hex_util_zenoh import HexZenohNode
@@ -335,7 +337,7 @@ def on_observation(payload: bytes) -> None:
         return
     obs = unpack(payload)
     check_frame(obs, ObservationFrame)
-    # Replace these sample matrices with model outputs; shape is (steps, dof); 8 steps is an example chunk length
+    # Replace these sample matrices with policy server outputs; shape is (steps, dof); 8 steps is an example chunk length
     arm_steps = {
         "left": [[0.0, -1.5, 3.0, 0.0, 0.0, 0.0] for _ in range(8)],
         "right": [[0.0, -1.5, 3.0, 0.0, 0.0, 0.0] for _ in range(8)],
@@ -369,6 +371,30 @@ ros2 launch hex_ros_policy_client dual_manip_policy_bringup.launch.py \
 ```
 
 Bringup passes in the packaged trajectory; the replay node uses fixed `BLOCK_LEN=8`, `STRIDE=1`, `OBS_TIMEOUT=1800.0`, `PROTO_ACTION_MODE=abs` and `PROTO_ARM_CTRL_MODE=pos`, and publishes one action chunk for each new observation when `inference_enabled=true`; `rclpy` only handles the `traj_json` parameter, logging and lifecycle.
+
+#### Custom Observation Processing and Action Chunks
+
+This is an advanced customization path that requires editing the package source and rebuilding/reinstalling it. Normal use only needs the default `PrimaryAssembler` and `ActionWindow` together with the device table and parameter YAML. `core/dual_manip/dual_manip_policy_bringup.py` is the composition entry point: it creates the observation processor and action chunk processor and passes them to `DualManipPolicyClient`.
+
+1. **Observation processing**
+    - Subclass `hex_ros_policy_client.pipeline.observation.BaseAssembler` and implement `get_obs() -> DeviceObservationFrame | None`, returning a frame with `stamp_ns`, `camera`, and `arm`.
+    - Use the base-class methods `push_camera()`, `push_arm()`, `reset()`, `arrived_names()`, and `sample_ages()`, plus helpers such as `_camera_at()` and `_arm_at()`.
+    - See the existing `PrimaryAssembler` and `BiasAssembler` as references.
+    - Replace `PrimaryAssembler(...)` in `dual_manip_policy_bringup.py` with your custom class.
+2. **Primary camera name**
+    - The default `PrimaryAssembler` has `primary_camera="overhead"` hardcoded in `dual_manip_policy_bringup.py`; there is currently no ROS parameter or launch argument for it.
+    - If the device table renames the `overhead` camera key, update this argument to the new key.
+    - For a different alignment strategy, use a custom observation processor.
+3. **Action chunk processing**
+    - Subclass `hex_ros_policy_client.pipeline.action.ActionBase` and implement `push_chunk(chunk: dict) -> bool` and `get_target(query_offset_ns: int | None = None) -> ControlIntent | None`.
+    - Use the base-class methods `push_obs()`, `_match_reference_state()`, and `reset()` for observation anchor storage.
+    - Device names in the returned `ControlIntent` `arm` / `grip` fields must match the device names under `arms` in the device table.
+    - Replace `ActionWindow(...)` in `dual_manip_policy_bringup.py` with your custom class.
+    - If only time-window parameters need tuning, modify `ActionWindowParam` fields `window_steps`, `queue_capacity`, `decay`, and `state_match_tolerance_ns`; the default `ActionWindow` currently accepts only `arm_ctrl_mode="pos"`.
+4. **Interface and protocol constraints**
+    - Observation processing must keep the interfaces called by the client: `push_camera()`, `push_arm()`, `get_obs()`, `sample_ages()`, `arrived_names()`, and `reset()`.
+    - Action chunk processing must keep the interfaces called by the client: `push_chunk()`, `push_obs()`, `get_target()`, and `reset()`.
+    - If the custom observation `header` strategy or action chunk protocol semantics change, the policy server and action chunk sender must follow the same strategy.
 
 ---
 
@@ -433,7 +459,7 @@ The arguments of `dual_manip_policy_bringup.launch.py` are as follows.
 
 ### Device Table
 
-`config/ros2/dual_manip_devices.yaml` declares two sections, `cameras` and `arms`. Device names inside each section are also the field names on the model side.
+`config/ros2/dual_manip_devices.yaml` declares two sections, `cameras` and `arms`. Device names inside each section are also the field names used by the policy server: names under `cameras` key the observation frame `camera` dict, and names under `arms` key the observation frame `arm` dict and the action chunk `arm` / `grip` dicts; action chunk `arm` / `grip` keys must match the names under `arms`.
 
 ```yaml
 cameras:
@@ -490,7 +516,7 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 ```
 
 - Use `ros2 topic list/echo/hz` to verify `<arm>/manip_state`, `<camera>/image_color_raw/compressed`, `teleop_keyboard_state` and `<arm>/manip_ctrl` are working normally.
-- The model side uses `HexZenohNode()` to subscribe to `policy/dual/observation` and `policy/dual/inference`, and publish `policy/dual/action`; key names are configured by `observation_topic`, `inference_topic` and `action_topic`.
+- The policy server uses `HexZenohNode()` to subscribe to `policy/dual/observation` and `policy/dual/inference`, and publish `policy/dual/action`; key names are configured by `observation_topic`, `inference_topic` and `action_topic`.
 - `inference_enabled` is `true` only in `RUNNING`; state changes are shown by the log `entering state <STATE>`.
 
 ### CSV Recording
