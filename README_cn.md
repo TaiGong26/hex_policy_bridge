@@ -506,7 +506,7 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 | 停留在 `INIT` 状态 | `sources did not report within`、`sources ready, press ...` | 设备/键盘首采样未齐，查 `device_path` 和 `init_timeout_s`；或等待 `key_return_stable` 上升沿 |
 | 停留在 `WAITING` 状态 | `entering state WAITING` | 等待 `key_start` 上升沿 |
 | 回稳时直接退出 | `[arm.<name>/stable_shape]`、`[arm.<name>/stable_not_ready]`、`entering state EXIT` | `stable_position` 长度与机械臂上报关节数不一致，或设备表缺少 `stable_position`；记录 warning 后直接请求退出 |
-| 无控制输出 | `Timestamp expired : ...`、`[chunk.target/queue_empty] ...`、`[arm.<name>/send_ctrl] ...` | 样本超时 `max_sample_age_ms × 5`；时间窗无目标点（需 `HEX_LOG_LEVEL=debug`）；机械臂无状态 |
+| 无控制输出 | `Timestamp expired : ...`、`[chunk.target/queue_empty] ...`、`[arm.<name>/send_ctrl] ...`、`[ctrl.route/unknown_device] ...` | 样本超时 `max_sample_age_ms × 5`；时间窗无目标点（需 `HEX_LOG_LEVEL=debug`）；机械臂无状态；动作块设备名不在设备表 `arms` 中，查 `device_path` 与 `arms` 键名 |
 | 动作块被丢弃 | `[frame.schema/schema_invalid]`、`[chunk.queue/full]`、`chunk skipped: decode failed`、`[chunk.push/invalid]`、`[chunk.push/step_*]`、`[chunk.anchor/*]` | 查 `arm_ctrl_mode=pos`、`action_mode`、`dof`、步长、`state_match_tolerance`、队列容量 100 |
 | 观测帧被丢弃 | `[obs.assemble/source_missing]`、`[obs.assemble/camera_sync]`、`frame skipped: observation assembly strategy rejected frame generation` | 查相机/臂话题；相机时间偏差 `camera_sync_tolerance_ms` |
 | `inference_enabled` 持续为 `false` | `entering state ...`、`task started: ...` | 仅 `RUNNING` 为 `true`；查 `key_start` 上升沿、`inference_topic` |
