@@ -23,7 +23,7 @@
 
 `hex_ros_policy_client` 是面向双臂机器人的模仿学习策略部署客户端，**目前仅支持双臂配置**。它的核心思想是把机器人 ROS 设备话题与 policy server 的 Zenoh 通信解耦，让客户端负责设备接入、观测组装、动作执行和状态管理，policy server 只关心观测帧与动作块协议。主要特性如下：
 
-1. **双臂策略部署**：支持左右双臂的设备接入和控制下发，当前只接受双臂配置。
+1. **双臂策略部署**：支持左右双臂的设备接入和控制下发，当前只接受双臂配置；机械臂状态与控制 ROS 话题的收发由 C++ pybind11 模块 `arm_topic_bridge` 完成。
 2. **观测发布**：从外部相机 JPEG 压缩话题和双臂状态组装观测，通过 Zenoh 发布给 policy server；相机由外部链路完成采样、处理并输出压缩图像，本包只透传，不做相机驱动或重编码。
 3. **动作块执行**：接收 policy server 动作块，按时间戳拆成目标点并在时间窗内加权混合，再转换为双臂控制命令下发。
 4. **状态机与安全回稳**：以稳定位为安全休止位，管理设备就绪、回稳、等待、运行和退出；任务结束清空队列并回稳。
@@ -72,6 +72,8 @@ cd <your_ws>
 colcon build
 source install/setup.bash
 ```
+
+本分支使用 `ament_cmake` + `ament_cmake_python` 构建，并通过 `pybind11` 编译 `arm_topic_bridge` C++ 扩展模块；构建需要工作区提供 `rclcpp`、`pybind11_vendor` 和 `hex_ros_msgs`。`colcon build` 会同时安装 Python 包和 C++ 扩展。
 
 ### 2.2 启动测试节点/启动节点
 
@@ -174,9 +176,11 @@ source install/setup.bash
 3. **设备管理** `core/dual_manip/dual_manip_robot.py`
    - 读取设备表，按 `cameras` 和 `arms` 创建设备对象。
    - 汇总设备状态，并把控制目标路由给对应机械臂。
-4. **ROS 设备端点** `device/`
-   - `arm_device.py`：读写机械臂与夹爪的 ROS 消息。
+4. **ROS 设备端点与 C++ 话题桥** `device/`、`include/hex_ros_policy_client/`、`src/`
+   - `arm_device.py`：机械臂与夹爪设备端点；通过 `ArmTopicBridge` 获取最新机械臂状态并发布控制命令。
    - `camera_device.py`：订阅并透传 JPEG 压缩图像话题，不做图像处理。
+   - `include/hex_ros_policy_client/arm_topic_bridge.hpp`、`src/arm_topic_bridge.cpp`：通过 pybind11 导出 `hex_ros_policy_client.arm_topic_bridge` 模块；桥内部使用独立的 `rclcpp` context、节点和线程订阅 `<arm_namespace>/manip_state`、发布 `<arm_namespace>/manip_ctrl`，只负责状态拷贝和消息发布。控制模式检查、MIT 位置限幅和夹爪反归一化仍在 Python 侧。
+   - `HexArmDevice` 按设备表的 `ros_cfg` 和限值创建 `ArmTopicBridge`，调用 `get_last_states()`、`publish()` 和 `stop()`；相机与键盘话题仍由 Python 侧处理。
 5. **观测组装** `pipeline/observation/`
    - 保存相机和机械臂历史样本。
    - 按主相机时间戳对齐并插值，生成一帧供 policy server 使用的观测数据。
@@ -199,6 +203,13 @@ hex_ros_policy_client/
 │   └── ros2/
 │       ├── dual_manip_devices.yaml          # 机械臂、相机、话题、限值
 │       └── dual_manip_policy_client.yaml    # 频率、时间限制、Zenoh 键名
+├── include/
+│   └── hex_ros_policy_client/
+│       └── arm_topic_bridge.hpp             # C++ 机械臂话题桥头文件
+├── src/
+│   └── arm_topic_bridge.cpp                 # C++ pybind11 机械臂话题桥实现
+├── scripts/
+│   └── dual_manip_policy_bringup            # 节点启动入口
 ├── hex_ros_policy_client/
 │   ├── core/
 │   │   ├── dual_manip/
@@ -245,6 +256,7 @@ hex_ros_policy_client/
 │   └── test_dual_manip_fold_towel.py        # 回放测试节点
 ├── traj/
 │   └── traj_daul_manip_fold_towel.json      # 回放测试轨迹
+├── CMakeLists.txt
 ├── package.xml
 ├── setup.py
 ├── README.md
@@ -410,6 +422,7 @@ bringup 会传入包内轨迹；回放节点固定使用 `BLOCK_LEN=8`、`STRIDE
 | 发布 | `<arm_namespace>/manip_ctrl` | `hex_ros_msgs/msg/HexRosRoboManipCtrlStamped` | 单臂的关节命令 |
 
 - `<arm_namespace>` 与 `<camera_namespace>` 取自设备表中的 `namespace`。
+- 机械臂 `<arm_namespace>/manip_state` 与 `<arm_namespace>/manip_ctrl` 由 C++ `arm_topic_bridge` 处理；相机与键盘话题仍由 Python 侧处理。
 - 相机话题由外部相机链路提供，内容需是已经处理并压缩为 JPEG 的彩色图像；`policy_client` 内部只透传该话题，不负责相机驱动或图像编码，也不支持深度话题。
 - 设备表声明深度话题会在启动时被拒绝。
 - 策略通信使用 Zenoh 键名而非 ROS 话题，见[策略通信](#4-策略通信)。

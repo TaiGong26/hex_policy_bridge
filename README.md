@@ -23,7 +23,7 @@
 
 `hex_ros_policy_client` is an imitation-learning policy deployment client for dual-arm robots, **currently supporting dual-arm configurations only**. Its core idea is to decouple robot ROS device topics from Zenoh communication with the policy server, so that the policy client handles device access, observation assembly, action execution and state management, while the policy server only deals with observation frames and the action chunk protocol. Main features:
 
-1. **Dual-arm policy deployment**: Supports device access and control dispatch for both left and right arms; currently only dual-arm configurations are accepted.
+1. **Dual-arm policy deployment**: Supports device access and control dispatch for both left and right arms; currently only dual-arm configurations are accepted; arm state and control ROS topic I/O is handled by the C++ pybind11 module `arm_topic_bridge`.
 2. **Observation publishing**: Assembles observations from external camera JPEG compressed topics and dual-arm states, and publishes them to the policy server over Zenoh. Cameras are sampled, processed and output as compressed images by an external pipeline; this package only forwards them and does not perform camera driver work or re-encoding.
 3. **Action chunk execution**: Receives action chunks from the policy server, splits them into target points by timestamp, blends them with weights inside a time window, and converts them into dual-arm control commands.
 4. **State machine and safe return-to-stable**: Uses the stable pose as the safe resting pose and manages device readiness, return-to-stable, waiting, running and exit; clears queues and returns to the stable pose when a task ends.
@@ -72,6 +72,8 @@ cd <your_ws>
 colcon build
 source install/setup.bash
 ```
+
+This branch is built with `ament_cmake` + `ament_cmake_python` and compiles the `arm_topic_bridge` C++ extension with `pybind11`; the build requires `rclcpp`, `pybind11_vendor`, and `hex_ros_msgs` in the workspace. `colcon build` installs both the Python package and the C++ extension.
 
 ### 2.2 Launch Test Node / Launch Node
 
@@ -174,9 +176,11 @@ The package has only one ROS node, `dual_manip_policy_bringup`, scheduled by `Du
 3. **Device management** `core/dual_manip/dual_manip_robot.py`
    - Reads the device table and creates device objects from `cameras` and `arms`.
    - Aggregates device states and routes control targets to the corresponding arms.
-4. **ROS device endpoints** `device/`
-   - `arm_device.py`: Reads and writes arm and gripper ROS messages.
+4. **ROS device endpoints and C++ topic bridge** `device/`, `include/hex_ros_policy_client/`, `src/`
+   - `arm_device.py`: Arm and gripper device endpoints; obtains the newest arm state and publishes control commands through `ArmTopicBridge`.
    - `camera_device.py`: Subscribes to and forwards the JPEG compressed image topic without image processing.
+   - `include/hex_ros_policy_client/arm_topic_bridge.hpp`, `src/arm_topic_bridge.cpp`: Export the `hex_ros_policy_client.arm_topic_bridge` module through pybind11; the bridge uses its own `rclcpp` context, node and thread to subscribe `<arm_namespace>/manip_state` and publish `<arm_namespace>/manip_ctrl`, and only copies state and publishes messages. Mode checks, MIT position cap and gripper denormalization remain on the Python side.
+   - `HexArmDevice` creates `ArmTopicBridge` from the device table's `ros_cfg` and limits and calls `get_last_states()`, `publish()` and `stop()`; camera and keyboard topics remain on the Python side.
 5. **Observation assembly** `pipeline/observation/`
    - Stores camera and arm history samples.
    - Aligns and interpolates by the primary camera timestamp to generate one observation frame for the policy server.
@@ -199,6 +203,13 @@ hex_ros_policy_client/
 │   └── ros2/
 │       ├── dual_manip_devices.yaml          # Arms, cameras, topics, limits
 │       └── dual_manip_policy_client.yaml    # Rates, time limits, Zenoh keys
+├── include/
+│   └── hex_ros_policy_client/
+│       └── arm_topic_bridge.hpp             # C++ arm topic bridge header
+├── src/
+│   └── arm_topic_bridge.cpp                 # C++ pybind11 arm topic bridge implementation
+├── scripts/
+│   └── dual_manip_policy_bringup            # Node entry wrapper
 ├── hex_ros_policy_client/
 │   ├── core/
 │   │   ├── dual_manip/
@@ -245,6 +256,7 @@ hex_ros_policy_client/
 │   └── test_dual_manip_fold_towel.py        # Replay test node
 ├── traj/
 │   └── traj_daul_manip_fold_towel.json      # Replay test trajectory
+├── CMakeLists.txt
 ├── package.xml
 ├── setup.py
 ├── README.md
@@ -410,6 +422,7 @@ This is an advanced customization path that requires editing the package source 
 | Published | `<arm_namespace>/manip_ctrl` | `hex_ros_msgs/msg/HexRosRoboManipCtrlStamped` | Joint command of one arm |
 
 - `<arm_namespace>` and `<camera_namespace>` come from the `namespace` field of each device in the device table.
+- Arm `<arm_namespace>/manip_state` and `<arm_namespace>/manip_ctrl` are handled by the C++ `arm_topic_bridge`; camera and keyboard topics remain on the Python side.
 - The camera topic is provided by an external camera pipeline and must contain color images that have already been processed and JPEG-compressed; `policy_client` only forwards the topic internally and is not responsible for camera drivers or image encoding, and does not support depth topics.
 - Declaring a depth topic in the device table causes startup rejection.
 - Policy communication uses Zenoh key names rather than ROS topics; see [Policy Communication](#4-policy-communication).
