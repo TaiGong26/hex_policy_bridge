@@ -264,6 +264,7 @@ The client communicates with the model side over three Zenoh keys using `HexZeno
 
 - The three keys are configured in `config/ros2/dual_manip_policy_client.yaml`; the model side must use the same key names.
 - The observation frame `header` is determined by the observation-processing class strategy (see `pipeline/observation/`; the current strategy uses the primary camera timestamp), not the client's current time; the action chunk must carry back the `header` of the observation that triggered inference unchanged and must not regenerate the timestamp.
+- The image `width` / `height` fields in observation frames are currently unused; the client always sends `0`. The model side should not rely on these fields and should parse them from the JPEG header if needed.
 - When `inference_enabled=false`, the client does not publish observations; action chunks received outside `RUNNING` are periodically cleared.
 
 #### Action Chunk Receiving Rules

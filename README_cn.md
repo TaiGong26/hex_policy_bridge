@@ -264,6 +264,7 @@ hex_ros_policy_client/
 
 - 三条键由 `config/ros2/dual_manip_policy_client.yaml` 配置，模型侧必须使用相同键名。
 - 观测帧 `header` 由观测处理类的策略决定（见 `pipeline/observation/`，当前策略取主相机时间），不是客户端当前时间；动作块必须原样带回触发本次推理的观测 `header`，不能重新生成时间戳。
+- 观测帧图像中的 `width` / `height` 字段暂不使用，客户端固定发送 `0`；模型侧不要依赖这两个字段，需要时请从 JPEG 头部解析。
 - `inference_enabled=false` 时客户端不发布观测；非 `RUNNING` 状态下收到的动作块会被周期清空。
 
 #### 动作块接收规则
