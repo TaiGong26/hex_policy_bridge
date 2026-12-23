@@ -422,17 +422,25 @@ class DualManipPolicyClient:
 
     def __handle_return_to_stable(self) -> None:
         """Ramp every arm to its stable pose and wait for the arrival."""
-        arrived = self.__robot.move_to_stable(
-            duration_ns=self.__stable_duration_ns,
-            arrive_threshold=self.__arrive_threshold,
-        )
+        try:
+            arrived = self.__robot.move_to_stable(
+                duration_ns=self.__stable_duration_ns,
+                arrive_threshold=self.__arrive_threshold,
+            )
+        except ValueError:
+            self.request_exit()
+            return
 
         if arrived or self.__elapsed_ns() >= self.__stable_duration_ns:
             self.__transition_to(self.__STATE_WAITING)
 
     def __handle_waiting(self) -> None:
         """Hold the stable pose until the operator starts the task."""
-        self.__robot.hold_position()
+        try:
+            self.__robot.hold_position()
+        except ValueError:
+            self.request_exit()
+            return
 
         if self.__keyboard_events.get("start"):
             self.__begin_recording()

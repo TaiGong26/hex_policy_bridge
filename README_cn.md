@@ -103,7 +103,7 @@ source install/setup.bash
     - 所有源就绪后，日志提示按 `r`（`key_return_stable`）接受机器人。
 2. **接受机器人并回稳**
     - 按下 `r` 后，双臂按 `stable_duration_s` 插值到稳定位。
-    - 到位或超时后进入 `WAITING`；设备在 `init_timeout_s` 内未上报齐则进入 `EXIT`。
+    - 到位或超时后进入 `WAITING`；设备在 `init_timeout_s` 内未上报齐，或稳定位配置无效时，进入 `EXIT`。
 3. **开始任务**
     - 在 `WAITING` 下按 `b`（`key_start`）进入 `RUNNING`。
     - 客户端按 `rate_obs_pub` 发布观测，并在 `inference_topic` 上发布 `inference_enabled=true`；其他状态下该开关为 `false`。
@@ -130,14 +130,14 @@ source install/setup.bash
 | 状态 | 含义 | 离开条件 |
 |---|---|---|
 | `INIT` | 等待各设备与键盘的首个采样，随后等待接受键 | 按下 `key_return_stable`；设备未齐时受 `init_timeout_s` 约束 |
-| `RETURN_TO_STABLE` | 向稳定位运动 | 到位或 `stable_duration_s` |
+| `RETURN_TO_STABLE` | 向稳定位运动 | 到位、`stable_duration_s` 超时，或稳定位配置无效 |
 | `WAITING` | 保持稳定位，等待任务 | 按下 `key_start` |
 | `RUNNING` | 发布观测、执行动作块 | 按下 `key_return_stable`，或 `max_episode_s` |
 | `EXIT` | 终态，资源释放一次 | — |
 
 - 所有结束都在 `EXIT`，并按 CSV 录制、设备、Zenoh 会话、ROS 接口的顺序释放。
 - 畸形动作块、过期观测、键盘急停都不抛异常：只记录日志并继续循环。
-- `INIT`阶段设备超时，或按下`key_exit` 会请求进入 `EXIT`。
+- `INIT` 阶段设备超时、按下 `key_exit`，或稳定位配置无效，都会请求进入 `EXIT`。
 
 #### 键盘操作
 
@@ -245,6 +245,7 @@ hex_ros_policy_client/
 │   └── traj_daul_manip_fold_towel.json      # 回放测试轨迹
 ├── package.xml
 ├── setup.py
+├── README.md
 └── README_cn.md
 ```
 
@@ -476,7 +477,7 @@ arms:
 - `jnt` 模式使用 `lim_vel`、`lim_acc`；
 - `grav` 与 `stable_position` 在两种模式下都会写入控制消息。
 - 夹爪当前只支持 `pos` 模式，`lim_pos` 把 `[-1, 1]` 归一化目标映射到物理位置，`lim_eff` 写入 `jnt.eff`。
-- `stable_position` 的关节数必须与机械臂上报的关节数一致；
+- `stable_position` 必须配置，且关节数必须与机械臂上报的关节数一致；
 - 相机项填写外部已经处理好并压缩为 JPEG 的彩色图像话题，本包只透传，暂不支持深度话题。
 
 ---
@@ -503,9 +504,10 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 | 现象 | 日志关键字 | 原因 / 参数 |
 |---|---|---|
 | 停留在 `INIT` 状态 | `sources did not report within`、`sources ready, press ...` | 设备/键盘首采样未齐，查 `device_path` 和 `init_timeout_s`；或等待 `key_return_stable` 上升沿 |
-| 停留在 `WAITING` 状态 | `entering state WAITING`、`[arm.<name>/stable_*]` | 等待 `key_start` 上升沿；`stable_position` 关节数不符时靠 `stable_duration_s` 超时 |
+| 停留在 `WAITING` 状态 | `entering state WAITING` | 等待 `key_start` 上升沿 |
+| 回稳时直接退出 | `[arm.<name>/stable_shape]`、`[arm.<name>/stable_not_ready]`、`entering state EXIT` | `stable_position` 长度与机械臂上报关节数不一致，或设备表缺少 `stable_position`；记录 warning 后直接请求退出 |
 | 无控制输出 | `Timestamp expired : ...`、`[chunk.target/queue_empty] ...`、`[arm.<name>/send_ctrl] ...` | 样本超时 `max_sample_age_ms × 5`；时间窗无目标点（需 `HEX_LOG_LEVEL=debug`）；机械臂无状态 |
 | 动作块被丢弃 | `[frame.schema/schema_invalid]`、`[chunk.queue/full]`、`chunk skipped: decode failed`、`[chunk.push/invalid]`、`[chunk.push/step_*]`、`[chunk.anchor/*]` | 查 `arm_ctrl_mode=pos`、`action_mode`、`dof`、步长、`state_match_tolerance`、队列容量 100 |
-| 观测帧被丢弃 | `[obs.assemble/source_missing]`、`[obs.assemble/camera_sync]`、`frame skipped: assembly returned no frame` | 查相机/臂话题；相机时间偏差 `camera_sync_tolerance_ms` |
+| 观测帧被丢弃 | `[obs.assemble/source_missing]`、`[obs.assemble/camera_sync]`、`frame skipped: observation assembly strategy rejected frame generation` | 查相机/臂话题；相机时间偏差 `camera_sync_tolerance_ms` |
 | `inference_enabled` 持续为 `false` | `entering state ...`、`task started: ...` | 仅 `RUNNING` 为 `true`；查 `key_start` 上升沿、`inference_topic` |
 | 未生成 CSV | 无 `csv recorder root:` | 查 `recorder_enable`、`recorder_dir` |

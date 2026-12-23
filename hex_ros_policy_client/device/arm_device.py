@@ -276,16 +276,19 @@ class HexArmDevice(RosDeviceBase):
         """
         goal_pos = self.__stable_pos()
         if goal_pos is None:
-            return True
+            raise ValueError(
+                f"arm {self._name!r}: stable_position is missing from the "
+                "device table")
         measured = self.__curr_pos()
         if measured is None:
             return False
         if len(measured) != len(goal_pos):
             self._logger.logw(
-                f"[arm.{self._name}/stable_shape] stable pose skipped: "
-                f"arm reports {len(measured)} joints but stable_position "
-                f"has {len(goal_pos)}")
-            return False
+                f"[arm.{self._name}/stable_shape] stable_position length "
+                "does not match arm joint count; requesting exit")
+            raise ValueError(
+                f"arm {self._name!r}: stable_position length does not "
+                "match arm joint count")
 
         if self.__stable_deadline_ns == None:
             now_ns = self._now_fn()
@@ -311,7 +314,9 @@ class HexArmDevice(RosDeviceBase):
         self.__stable_deadline_ns = None        
         goal_pos = self.__stable_pos()
         if goal_pos is None:
-            return
+            raise ValueError(
+                f"arm {self._name!r}: stable_position is missing from the "
+                "device table")
         self.send_ctrl(
             arm_command=ArmCommand(ctrl_mode=ARM_CTRL_MODES[0], pos=goal_pos))
 
@@ -662,8 +667,8 @@ class HexArmDevice(RosDeviceBase):
         goal = self.__params["arm"]["stable_position"]
         if goal is None:
             self._logger.logw(
-                f"[arm.{self._name}/stable_not_ready] stable pose skipped: "
-                "stable_position is missing from the device table")
+                f"[arm.{self._name}/stable_not_ready] stable_position is "
+                "missing from the device table; requesting exit")
             return None
         return np.asarray(goal, dtype=np.float64).ravel()
 

@@ -103,7 +103,7 @@ The following flow applies after bringup has started (including the replay test 
     - Once all sources are ready, the log prompts you to press `r` (`key_return_stable`) to accept the robot.
 2. **Accept the robot and return to stable**
     - After pressing `r`, both arms interpolate to the stable pose over `stable_duration_s`.
-    - After arrival or timeout, the node enters `WAITING`; if devices do not report within `init_timeout_s`, it enters `EXIT`.
+    - After arrival or timeout, the node enters `WAITING`; if devices do not report within `init_timeout_s`, or the stable pose configuration is invalid, it enters `EXIT`.
 3. **Start a task**
     - In `WAITING`, press `b` (`key_start`) to enter `RUNNING`.
     - The client publishes observations at `rate_obs_pub` and publishes `inference_enabled=true` on `inference_topic`; in other states this switch is `false`.
@@ -130,14 +130,14 @@ The following flow applies after bringup has started (including the replay test 
 | State | Meaning | Exit condition |
 |---|---|---|
 | `INIT` | Waits for the first sample from each device and the keyboard, then waits for the accept key | Press `key_return_stable`; bounded by `init_timeout_s` while devices are incomplete |
-| `RETURN_TO_STABLE` | Moves toward the stable pose | Arrival or `stable_duration_s` |
+| `RETURN_TO_STABLE` | Moves toward the stable pose | Arrival, `stable_duration_s` timeout, or invalid stable pose configuration |
 | `WAITING` | Holds the stable pose and waits for a task | Press `key_start` |
 | `RUNNING` | Publishes observations and executes action chunks | Press `key_return_stable`, or `max_episode_s` |
 | `EXIT` | Terminal state; resources are released once | — |
 
 - All terminations end in `EXIT`, releasing resources in the order: CSV recorder, devices, Zenoh session, ROS interface.
 - Malformed action chunks, expired observations and keyboard emergency stops do not throw exceptions; they only log and continue the loop.
-- A device timeout during `INIT`, or pressing `key_exit`, requests transition to `EXIT`.
+- A device timeout during `INIT`, pressing `key_exit`, or an invalid stable pose configuration all request transition to `EXIT`.
 
 #### Keyboard Controls
 
@@ -245,6 +245,7 @@ hex_ros_policy_client/
 │   └── traj_daul_manip_fold_towel.json      # Replay test trajectory
 ├── package.xml
 ├── setup.py
+├── README.md
 └── README_cn.md
 ```
 
@@ -475,7 +476,7 @@ arms:
 - `jnt` mode uses `lim_vel` and `lim_acc`.
 - `grav` and `stable_position` are written to the control message in both modes.
 - The gripper currently supports `pos` mode only; `lim_pos` maps `[-1, 1]` normalized targets to physical positions, and `lim_eff` is written to `jnt.eff`.
-- The joint count of `stable_position` must match the joint count reported by the arm.
+- `stable_position` must be configured, and its joint count must match the joint count reported by the arm.
 - The camera entry points to a color image topic already processed and JPEG-compressed externally; this package only forwards it and does not support depth topics yet.
 
 ---
@@ -501,9 +502,10 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 | Symptom | Log keyword | Cause / parameter |
 |---|---|---|
 | Stuck in `INIT` state | `sources did not report within`, `sources ready, press ...` | First samples from devices/keyboard are incomplete; check `device_path` and `init_timeout_s`; or wait for the `key_return_stable` rising edge |
-| Stuck in `WAITING` state | `entering state WAITING`, `[arm.<name>/stable_*]` | Waiting for the `key_start` rising edge; when `stable_position` joint count does not match, relies on `stable_duration_s` timeout |
+| Stuck in `WAITING` state | `entering state WAITING` | Waiting for the `key_start` rising edge |
+| Exits during return-to-stable | `[arm.<name>/stable_shape]`, `[arm.<name>/stable_not_ready]`, `entering state EXIT` | The `stable_position` length does not match the arm's reported joint count, or `stable_position` is missing from the device table; the node logs a warning and requests exit |
 | No control output | `Timestamp expired : ...`, `[chunk.target/queue_empty] ...`, `[arm.<name>/send_ctrl] ...` | Sample timeout `max_sample_age_ms x 5`; no target points in the time window (requires `HEX_LOG_LEVEL=debug`); no arm state |
 | Action chunk dropped | `[frame.schema/schema_invalid]`, `[chunk.queue/full]`, `chunk skipped: decode failed`, `[chunk.push/invalid]`, `[chunk.push/step_*]`, `[chunk.anchor/*]` | Check `arm_ctrl_mode=pos`, `action_mode`, `dof`, step interval, `state_match_tolerance`, queue capacity 100 |
-| Observation frame dropped | `[obs.assemble/source_missing]`, `[obs.assemble/camera_sync]`, `frame skipped: assembly returned no frame` | Check camera/arm topics; camera time skew `camera_sync_tolerance_ms` |
+| Observation frame dropped | `[obs.assemble/source_missing]`, `[obs.assemble/camera_sync]`, `frame skipped: observation assembly strategy rejected frame generation` | Check camera/arm topics; camera time skew `camera_sync_tolerance_ms` |
 | `inference_enabled` stays `false` | `entering state ...`, `task started: ...` | Only `true` in `RUNNING`; check `key_start` rising edge, `inference_topic` |
 | No CSV generated | No `csv recorder root:` | Check `recorder_enable`, `recorder_dir` |
