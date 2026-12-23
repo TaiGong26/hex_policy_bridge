@@ -15,11 +15,9 @@ from ...utils import DataInterface, time_util
 from .. import DualManipPolicyClient
 
 
-def main() -> int:
+def main():
     """Run the node until it reaches the terminal state.
 
-    Returns:
-        int: Process exit code, ``0`` on normal exit.
     """
     ros_interface = DataInterface(name="dual_manip_policy_client")
     params = ros_interface.get_client_param()
