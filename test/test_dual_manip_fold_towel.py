@@ -11,8 +11,7 @@ trajectory by ``STRIDE`` steps, cuts one absolute joint action block and
 publishes it on ``policy/dual/action``.
 
 Example:
-    python test/test_dual_manip_fold_towel.py \\
-        --ros-args -p traj_json:=traj/traj_daul_manip_fold_towel.json
+    Launch through ``dual_manip_policy_bringup.launch.py`` with ``test:=true``.
 """
 
 from __future__ import annotations

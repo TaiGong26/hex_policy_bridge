@@ -3,20 +3,22 @@
 # Device topics and per device settings live in dual_manip_devices.yaml.
 /**/dual_manip_policy_client:
   ros__parameters:
-    # Control loop rate [Hz] — paces the seven step loop.
+    # Control loop rate [Hz]
     rate_ros: 1000.0
 
     # Observation publish rate, Hz, decimated from rate_ros.
     rate_obs_pub: 33.0
 
-    # Chunk clear rate, Hz; stale chunks are dropped at this rate while the
-    # node is not running.
+    # Action target update and camera sample rate [Hz]. While the node is not
+    # RUNNING, queued action chunks are also cleared at this rate.
     rate_rtc: 100.0
 
     # Keyboard read rate, Hz; decimated by a counter, not by time.
     rate_keyboard: 100.0
 
-    # CSV write rate, Hz; 0 writes on every control tick.
+    # Maximum CSV write rate [Hz], decimated from rate_ros. The actual rate is
+    # rate_ros divided by an integer, so it can be slightly lower. 0 (or a
+    # value >= rate_ros) writes on every control tick.
     rate_csv_write: 100.0
 
     # Duration of the interpolation towards the stable pose [s].
@@ -31,9 +33,23 @@
     # Maximum task duration [s]; 0 disables the timeout.
     max_episode_s: 0.0
 
-    # Age above which an observation source counts as stale [ms].
+    # Base age limit [ms] for observation samples. During RUNNING, any declared
+    # arm or camera whose newest sample is older than 5 * this value is treated
+    # as stale; the node logs a warning and suspends command dispatch until
+    # fresh samples arrive.
     max_sample_age_ms: 100.0
+
+    # Maximum allowed timestamp error [ms] between the primary camera
+    # (currently "overhead") and every other camera. This limit is defined by
+    # the current observation alignment strategy, which aligns to the primary
+    # camera; an observation exceeding this error is dropped.
     camera_sync_tolerance_ms: 40.0
+
+    # Maximum allowed time error [ms] between the header sent by the policy
+    # server in incremental modes (delta/diff) and the locally cached published
+    # observation history, used to restore absolute control commands. A chunk
+    # with no cached observation within this tolerance is dropped; absolute
+    # modes do not use this tolerance.
     state_match_tolerance: 40.0
 
     # Policy link keys.
@@ -56,7 +72,8 @@
 
     # Root directory of recorder files. Each node start creates a timestamp
     # folder under it; each RUNNING task creates a numbered subfolder.
-    recorder_dir: "/home/hexfellow/work/log/policy_client"
+    recorder_dir: ""
 
-    # Path of the device table; the launch file overrides it by default.
+    # Path of the device table; the launch file resolves the packaged table
+    # dynamically and passes it in by default.
     device_path: ""
