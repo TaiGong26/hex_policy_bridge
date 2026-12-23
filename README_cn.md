@@ -1,5 +1,7 @@
 # hex_ros_policy_client
 
+[English](README.md) | **中文**
+
 ## 目录
 
 - [1. 包的简介](#1-包的简介)
@@ -441,7 +443,7 @@ bringup 会传入包内轨迹；回放节点固定使用 `BLOCK_LEN=8`、`STRIDE
 | `key_start` | `b` | 开始任务，`WAITING` 进入 `RUNNING` |
 | `key_exit` | `q` | 退出节点，不做额外回位运动 |
 | `recorder_enable` | `false` | 是否启用 CSV 录制 |
-| `recorder_dir` | 见 YAML | CSV 录制根目录，按部署环境配置 |
+| `recorder_dir` | `""` | CSV 录制根目录；默认为空，表示不录制；启用录制时需改为本机可写目录 |
 | `device_path` | `""` | 设备表路径；launch 会动态解析包内默认设备表并传入 |
 
 ### Launch 参数
@@ -522,7 +524,7 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 
 ### CSV 录制
 
-`recorder_enable` 默认 `false`。在 `config/ros2/dual_manip_policy_client.yaml` 设为 `true`，并将 `recorder_dir` 改为本机可写目录；目录为空不录制。
+`recorder_enable` 默认 `false`，`recorder_dir` 默认 `""`。在 `config/ros2/dual_manip_policy_client.yaml` 将 `recorder_enable` 设为 `true`，并将 `recorder_dir` 改为本机可写目录；`recorder_dir` 为空时不录制。
 日志关键字：`csv recorder root:`、`csv recorder started:`、`csv recorder stopped:`。
 
 ### 故障排查
@@ -536,4 +538,4 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 | 动作块被丢弃 | `[frame.schema/schema_invalid]`、`[chunk.queue/full]`、`chunk skipped: decode failed`、`[chunk.push/invalid]`、`[chunk.push/step_*]`、`[chunk.anchor/*]` | 查 `arm_ctrl_mode=pos`、`action_mode`、`dof`、步长、`state_match_tolerance`、队列容量 100 |
 | 观测帧被丢弃 | `[obs.assemble/source_missing]`、`[obs.assemble/camera_sync]`、`frame skipped: observation assembly strategy rejected frame generation` | 查相机/臂话题；相机时间偏差 `camera_sync_tolerance_ms` |
 | `inference_enabled` 持续为 `false` | `entering state ...`、`task started: ...` | 仅 `RUNNING` 为 `true`；查 `key_start` 上升沿、`inference_topic` |
-| 未生成 CSV | 无 `csv recorder root:` | 查 `recorder_enable`、`recorder_dir` |
+| 未生成 CSV | 无 `csv recorder root:` | 查 `recorder_enable`、`recorder_dir`；`recorder_dir` 为空时不录制 |

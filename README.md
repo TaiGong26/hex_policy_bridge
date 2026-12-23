@@ -1,5 +1,7 @@
 # hex_ros_policy_client
 
+[中文](README_cn.md) | **English**
+
 ## Table of Contents
 
 - [1. Overview](#1-overview)
@@ -441,7 +443,7 @@ All values live in `config/ros2/dual_manip_policy_client.yaml`. Every entry is d
 | `key_start` | `b` | Start the task, transitioning `WAITING` to `RUNNING` |
 | `key_exit` | `q` | Exit the node without additional homing motion |
 | `recorder_enable` | `false` | Whether to enable CSV recording |
-| `recorder_dir` | See YAML | Root directory of CSV recording; configure per deployment environment |
+| `recorder_dir` | `""` | Root directory for CSV recording; defaults to empty, which disables recording; set it to a writable local directory when recording is enabled |
 | `device_path` | `""` | Device table path; launch dynamically resolves the packaged default device table and passes it in |
 
 ### Launch Parameters
@@ -521,7 +523,7 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 
 ### CSV Recording
 
-`recorder_enable` defaults to `false`. Set it to `true` in `config/ros2/dual_manip_policy_client.yaml` and change `recorder_dir` to a writable directory on the local machine; an empty directory disables recording. Log keywords: `csv recorder root:`, `csv recorder started:`, `csv recorder stopped:`.
+`recorder_enable` defaults to `false` and `recorder_dir` defaults to `""`. Set `recorder_enable` to `true` in `config/ros2/dual_manip_policy_client.yaml` and change `recorder_dir` to a writable directory on the local machine; recording is disabled when `recorder_dir` is empty. Log keywords: `csv recorder root:`, `csv recorder started:`, `csv recorder stopped:`.
 
 ### Troubleshooting
 
@@ -534,4 +536,4 @@ ros2 launch hex_ros_policy_client dual_manip_policy_client.launch.py
 | Action chunk dropped | `[frame.schema/schema_invalid]`, `[chunk.queue/full]`, `chunk skipped: decode failed`, `[chunk.push/invalid]`, `[chunk.push/step_*]`, `[chunk.anchor/*]` | Check `arm_ctrl_mode=pos`, `action_mode`, `dof`, step interval, `state_match_tolerance`, queue capacity 100 |
 | Observation frame dropped | `[obs.assemble/source_missing]`, `[obs.assemble/camera_sync]`, `frame skipped: observation assembly strategy rejected frame generation` | Check camera/arm topics; camera time skew `camera_sync_tolerance_ms` |
 | `inference_enabled` stays `false` | `entering state ...`, `task started: ...` | Only `true` in `RUNNING`; check `key_start` rising edge, `inference_topic` |
-| No CSV generated | No `csv recorder root:` | Check `recorder_enable`, `recorder_dir` |
+| No CSV generated | No `csv recorder root:` | Check `recorder_enable` and `recorder_dir`; recording is disabled when `recorder_dir` is empty |
