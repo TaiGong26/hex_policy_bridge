@@ -217,7 +217,8 @@ class DualManipRobot:
             if device is None:
                 self.__logger.logw(
                     "[ctrl.route/unknown_device] command dropped: "
-                    f"device {name} is not in arm_devices, no control topic")
+                    f"device {name} is not in arm_devices, no control topic; "
+                    "check device_path and arms keys")
                 continue
             arm_command = commands.get(self._COMMAND_ARM)
             if arm_command is None:

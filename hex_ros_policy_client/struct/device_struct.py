@@ -71,8 +71,8 @@ class ImageFrame:
         ts_ns (int): Capture time in nanoseconds.
         encoding (str): Pixel format such as ``rgb8`` or ``mono16``, or
             ``jpeg`` for already encoded bytes.
-        width (int): Image width in pixels.
-        height (int): Image height in pixels.
+        width (int): Image width in pixels, or 0 when not provided.
+        height (int): Image height in pixels, or 0 when not provided.
         data (np.ndarray): Pixel buffer of type ``uint8``; for ``jpeg`` it is
             the encoded byte stream.
     """

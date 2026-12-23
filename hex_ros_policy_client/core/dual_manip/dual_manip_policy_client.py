@@ -166,7 +166,9 @@ class DualManipPolicyClient:
 
         except Exception as error:  # noqa: BLE001
             self.__logger.logw(
-                f"node cannot start: collaborator assembly failed: {error}")
+                f"node cannot start: module initialization failed: {error}; "
+                "check the policy/device YAML, device_path, recorder_dir, "
+                "and Zenoh session setup")
             self.shutdown()
 
     
@@ -420,17 +422,25 @@ class DualManipPolicyClient:
 
     def __handle_return_to_stable(self) -> None:
         """Ramp every arm to its stable pose and wait for the arrival."""
-        arrived = self.__robot.move_to_stable(
-            duration_ns=self.__stable_duration_ns,
-            arrive_threshold=self.__arrive_threshold,
-        )
+        try:
+            arrived = self.__robot.move_to_stable(
+                duration_ns=self.__stable_duration_ns,
+                arrive_threshold=self.__arrive_threshold,
+            )
+        except ValueError:
+            self.request_exit()
+            return
 
         if arrived or self.__elapsed_ns() >= self.__stable_duration_ns:
             self.__transition_to(self.__STATE_WAITING)
 
     def __handle_waiting(self) -> None:
         """Hold the stable pose until the operator starts the task."""
-        self.__robot.hold_position()
+        try:
+            self.__robot.hold_position()
+        except ValueError:
+            self.request_exit()
+            return
 
         if self.__keyboard_events.get("start"):
             self.__begin_recording()
@@ -547,7 +557,11 @@ class DualManipPolicyClient:
         frame = observation.get_obs()
         if frame is None:
             self.__logger.logw(
-                "frame skipped: assembly returned no frame")
+                "frame skipped: observation assembly strategy rejected "
+                "frame generation; check the preceding [obs.assemble/*] "
+                "log (source_missing, camera_sync/camera_stale), "
+                "camera/arm topics, sample timestamps, and "
+                "camera_sync_tolerance_ms")
             return
 
         wire = build_observation_frame(observation=frame)

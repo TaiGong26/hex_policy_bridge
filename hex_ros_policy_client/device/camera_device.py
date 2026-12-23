@@ -32,7 +32,6 @@ class CameraDevice(RosDeviceBase):
         SUBSCRIBER_SPECS (dict): Entry key to message type and handler name.
         PUBLISHER_SPECS (dict): Empty, a camera only listens.
     """
-    _PLACEHOLDER_SIDE = 128
 
     PUBLISHER_SPECS: dict[str, tuple] = {}
     
@@ -145,7 +144,9 @@ class CameraDevice(RosDeviceBase):
 
         Returns:
             CameraObservation | None: Colour frame carrying the compressed
-            payload as it arrived, ``None`` before the first message.
+            payload as it arrived, ``None`` before the first message. Width
+            and height are 0 because compressed image dimensions are not used
+            on the wire yet.
         """
         color_queue = self.__queues["color"]
         if not color_queue:
@@ -162,8 +163,8 @@ class CameraDevice(RosDeviceBase):
             rgb=ImageFrame(
                 ts_ns=stamp_ns,
                 encoding=fmt,
-                width=self._PLACEHOLDER_SIDE,
-                height=self._PLACEHOLDER_SIDE,
+                width=0,
+                height=0,
                 data=np.frombuffer(raw_data, dtype=np.uint8).copy(),
             ),
             depth=None,
