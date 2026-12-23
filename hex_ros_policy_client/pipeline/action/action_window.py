@@ -427,9 +427,12 @@ class ActionWindow(ActionBase):
 
         if declared_ns != self.__latched_step_ns:
             self._logger.logw(
-                f"[chunk.push/step_mismatch] ignored: expected "
-                f"{self.__latched_step_ns}ns, got {declared_ns}ns. "
-                "Keeping the initial step.")
+                "[chunk.push/step_mismatch] subsequent action chunk "
+                "declared a different step interval: episode locked "
+                f"{self.__latched_step_ns}ns from the first chunk, got "
+                f"{declared_ns}ns; ignored the new chunk's "
+                "chunk_step_interval_ms and kept "
+                f"{self.__latched_step_ns}ns")
 
         return self.__latched_step_ns
 

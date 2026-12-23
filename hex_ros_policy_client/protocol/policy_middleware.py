@@ -145,7 +145,10 @@ class PolicyMiddleware:
         except ValueError as error:
             self.__logger.logw(
                 "[frame.schema/schema_invalid] action frame dropped: "
-                f"unpack or field check failed: {error}")
+                f"unpack or schema check failed: {error}; check msgpack "
+                "payload, required DualArmActionManipFrame fields, and "
+                "arm_ctrl_mode=\"pos\" (see hex_util_zenoh "
+                "docs/policy_protocol.md)")
             return
         if len(self.__res_chunck) == self.__res_chunck.maxlen:
             self.__logger.logw(

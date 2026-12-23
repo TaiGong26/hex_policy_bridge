@@ -231,7 +231,7 @@ class HexArmDevice(RosDeviceBase):
         if self.__last_states is None:
             self._logger.logw(
                 f"[arm.{self._name}/send_ctrl] arm command dropped: "
-                "no state to ramp from")
+                "no arm state message received")
             return None
 
         ### Perf: reuse the message instead of rebuilding it each tick
@@ -367,7 +367,8 @@ class HexArmDevice(RosDeviceBase):
                         self._logger.logw(
                             f"[arm.{self._name}"
                             "/mit_no_start] arm command dropped: "
-                            "no measured state to ramp from")
+                            "missing measured joint positions to clamp "
+                            "the MIT position command")
                         return None
                     dof = len(pos)
                 vel = (

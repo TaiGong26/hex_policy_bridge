@@ -166,7 +166,9 @@ class DualManipPolicyClient:
 
         except Exception as error:  # noqa: BLE001
             self.__logger.logw(
-                f"node cannot start: collaborator assembly failed: {error}")
+                f"node cannot start: module initialization failed: {error}; "
+                "check the policy/device YAML, device_path, recorder_dir, "
+                "and Zenoh session setup")
             self.shutdown()
 
     
@@ -547,7 +549,11 @@ class DualManipPolicyClient:
         frame = observation.get_obs()
         if frame is None:
             self.__logger.logw(
-                "frame skipped: assembly returned no frame")
+                "frame skipped: observation assembly strategy rejected "
+                "frame generation; check the preceding [obs.assemble/*] "
+                "log (source_missing, camera_sync/camera_stale), "
+                "camera/arm topics, sample timestamps, and "
+                "camera_sync_tolerance_ms")
             return
 
         wire = build_observation_frame(observation=frame)
