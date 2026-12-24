@@ -166,6 +166,23 @@ source install/setup.bash
 
 本包由节点入口、设备端点、观测/动作流水线、策略中间件和工具模块组成。
 
+### 宏观软件框图
+
+```mermaid
+flowchart TD
+  ROS["ROS 2 话题"] --> DEV["设备层"]
+  KBD["键盘"] --> CLIENT["主循环 + 状态机"]
+  DEV --> OBS["观测组帧"] --> MW["PolicyMiddleware"]
+  CLIENT -->|inference| MW
+  MW <-->|Zenoh| PEER["policy server / 回放"]
+  MW -->|动作块| ACT["ActionWindow"] --> CLIENT
+  CLIENT --> ROBOT["DualManipRobot"] --> DEV
+  DEV <-->|臂话题| BRIDGE["ArmTopicBridge (C++)"]
+  BRIDGE <--> ROS
+```
+
+`ArmTopicBridge` 在独立 `rclcpp` context、节点和线程中收发机械臂话题；相机、键盘话题和其余逻辑在 Python 侧。policy server 与回放测试节点二选一，共用同一组 Zenoh 键。
+
 ### 架构与模块职责
 本包只有一个 ROS 节点 `dual_manip_policy_bringup`，由 `DualManipPolicyClient` 统一调度：每拍从 `DualManipRobot` 读取左右臂状态和相机帧，在 `RUNNING` 下由 `PrimaryAssembler` 组装观测并经 `PolicyMiddleware` 发布；同时取出 policy server 返回的动作块，交给 `ActionWindow` 计算控制目标，再经 `DualManipRobot` 下发到机械臂控制话题。
 

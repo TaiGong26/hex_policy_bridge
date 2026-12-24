@@ -165,6 +165,23 @@ The node subscribes to `teleop_keyboard_state` and responds to **press edges**; 
 
 This package consists of the node entry point, device endpoints, observation/action pipelines, policy middleware and utility modules.
 
+### Macro Software Block Diagram
+
+```mermaid
+flowchart TD
+  ROS["ROS 2 topics"] --> DEV["Device layer"]
+  KBD["Keyboard"] --> CLIENT["Main loop + state machine"]
+  DEV --> OBS["Observation assembly"] --> MW["PolicyMiddleware"]
+  CLIENT -->|inference| MW
+  MW <-->|Zenoh| PEER["policy server / replay"]
+  MW -->|action chunk| ACT["ActionWindow"] --> CLIENT
+  CLIENT --> ROBOT["DualManipRobot"] --> DEV
+  DEV <-->|arm topics| BRIDGE["ArmTopicBridge (C++)"]
+  BRIDGE <--> ROS
+```
+
+`ArmTopicBridge` owns the arm topics in its own `rclcpp` context, node and thread; camera and keyboard topics and the rest of the logic stay in Python. The policy server and the replay test node are alternatives over the same Zenoh keys.
+
 ### Architecture and Module Responsibilities
 
 The package has only one ROS node, `dual_manip_policy_bringup`, scheduled by `DualManipPolicyClient`: on each tick it reads the left/right arm states and camera frames from `DualManipRobot`; in `RUNNING`, `PrimaryAssembler` assembles observations that are published through `PolicyMiddleware`; it also takes action chunks returned by the policy server, passes them to `ActionWindow` to compute control targets, and dispatches them to the arm control topics through `DualManipRobot`.
