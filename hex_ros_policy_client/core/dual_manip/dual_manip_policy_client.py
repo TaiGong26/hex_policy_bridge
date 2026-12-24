@@ -1,5 +1,5 @@
 ################################################################
-# Copyright 2026 Dong Zhaorui. All rights reserved.
+# Copyright 2026 taigong26. All rights reserved.
 # Author: taigong26 thetaigon@qq.com
 # Date  : 2026-11-18
 ################################################################
@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import threading
-from typing import Any
 
 from ..state_machine import StateMachine
 from .dual_manip_robot import DualManipRobot
@@ -595,32 +594,9 @@ class DualManipPolicyClient:
         name, age_ns = max(ages.items(), key=lambda item: item[1])
         return name, age_ns
 
-    
     ##########################
     ### helpers
     ##########################
-    @staticmethod
-    def __sample_stamp(sample: Any) -> int | None:
-        """Return the stamp of one device sample.
-
-        Camera samples carry it on the colour frame, arm samples on the
-        observation itself.
-
-        Args:
-            sample (Any): One camera frame or arm observation.
-
-        Returns:
-            int | None: Stamp in nanoseconds, ``None`` when absent.
-        """
-        if sample is None:
-            return None
-
-        rgb = getattr(sample, "rgb", None)
-        return (
-            getattr(rgb, "ts_ns", None)
-            or getattr(sample, "stamp_ns", None)
-        )
-    
     def __elapsed_ns(self) -> int:
         """Return how long the current state has been running.
 

@@ -34,6 +34,8 @@
 
 The overall design separates ROS device access, observation assembly, action execution and Zenoh transport. The policy server only needs to send and receive observations and action chunks according to the protocol, without worrying about robot drivers or ROS topic details. This package supports **ROS 2 Humble**.
 
+This package runs smoothly at a 500 Hz control rate; a 1 kHz control rate depends on CPU performance and load. Check the actual rate by inspecting the publish frequency of the arm control topic `<arm_namespace>>/manip_ctrl`.
+
 ---
 
 ## 2. Quick Start
