@@ -1,0 +1,79 @@
+# Scalar parameters of the dual manip policy client node.
+# Every entry is declared and read at start up; a missing entry stops the node.
+# Device topics and per device settings live in dual_manip_devices.yaml.
+/**/dual_manip_policy_client:
+  ros__parameters:
+    # Control loop rate [Hz]
+    rate_ros: 1000.0
+
+    # Observation publish rate, Hz, decimated from rate_ros.
+    rate_obs_pub: 33.0
+
+    # Action target update and camera sample rate [Hz]. While the node is not
+    # RUNNING, queued action chunks are also cleared at this rate.
+    rate_rtc: 100.0
+
+    # Keyboard read rate, Hz; decimated by a counter, not by time.
+    rate_keyboard: 100.0
+
+    # Maximum CSV write rate [Hz], decimated from rate_ros. The actual rate is
+    # rate_ros divided by an integer, so it can be slightly lower. 0 (or a
+    # value >= rate_ros) writes on every control tick.
+    rate_csv_write: 100.0
+
+    # Duration of the interpolation towards the stable pose [s].
+    stable_duration_s: 3.0
+
+    # Arrival criterion: per arm joint norm must stay below [rad].
+    arrive_threshold: 0.05
+
+    # Time allowed to collect the first sample of every device [s].
+    init_timeout_s: 5.0
+
+    # Maximum task duration [s]; 0 disables the timeout.
+    max_episode_s: 0.0
+
+    # Base age limit [ms] for observation samples. During RUNNING, any declared
+    # arm or camera whose newest sample is older than 5 * this value is treated
+    # as stale; the node logs a warning and suspends command dispatch until
+    # fresh samples arrive.
+    max_sample_age_ms: 100.0
+
+    # Maximum allowed timestamp error [ms] between the primary camera
+    # (currently "overhead") and every other camera. This limit is defined by
+    # the current observation alignment strategy, which aligns to the primary
+    # camera; an observation exceeding this error is dropped.
+    camera_sync_tolerance_ms: 40.0
+
+    # Maximum allowed time error [ms] between the header sent by the policy
+    # server in incremental modes (delta/diff) and the locally cached published
+    # observation history, used to restore absolute control commands. A chunk
+    # with no cached observation within this tolerance is dropped; absolute
+    # modes do not use this tolerance.
+    state_match_tolerance: 40.0
+
+    # Policy link keys.
+    observation_topic: policy/dual/observation
+    inference_topic: policy/dual/inference
+    action_topic: policy/dual/action
+
+    # Keyboard keys, one lowercase letter each, read from
+    # teleop_keyboard_state and taken on the press edge only.
+    # return_stable: leaves INIT once every device fed back, or finishes
+    #   a task from RUNNING back to the stable pose.
+    # start : starts a task, WAITING to RUNNING.
+    # exit  : releases the node, no extra return motion.
+    key_return_stable: r
+    key_start: b
+    key_exit: q
+
+    # Record CSV when true; false disables recording even if recorder_dir is set.
+    recorder_enable: false
+
+    # Root directory of recorder files. Each node start creates a timestamp
+    # folder under it; each RUNNING task creates a numbered subfolder.
+    recorder_dir: ""
+
+    # Path of the device table; the launch file resolves the packaged table
+    # dynamically and passes it in by default.
+    device_path: ""

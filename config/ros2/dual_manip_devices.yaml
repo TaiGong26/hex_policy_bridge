@@ -1,0 +1,73 @@
+cameras:
+  overhead:
+    ros_cfg:
+      namespace: overhead
+      subscribers:
+        color_topic: image_color_raw/compressed
+  left_wrist:
+    ros_cfg:
+      namespace: left
+      subscribers:
+        color_topic: image_color_raw/compressed
+  right_wrist:
+    ros_cfg:
+      namespace: right
+      subscribers:
+        color_topic: image_color_raw/compressed
+
+arms:
+  left:
+    ros_cfg:
+      namespace: left
+      subscribers:
+        state_topic: manip_state
+      publishers:
+        ctrl_topic: manip_ctrl
+
+    arm_cfg:
+      ctrl_mod: "mit"            # mit or jnt
+      lim_vel: 0.5               # [jnt] joint velocity limit [rad/s]
+      lim_acc: 50.0              # [jnt] joint acceleration limit [rad/s^2]
+      # DANGEROUS: MIT per-step position cap [rad]. A large value allows
+      # aggressive target jumps and may cause violent motion or equipment damage.
+      err_limit: 0.1
+      grav: [0.0, 0.0, -9.81]    # [mit/jnt] gravity vector [m/s^2]
+      stable_position: [0.0, -1.5, 3.0, 0.0, 0.0, 0.0]  # [mit/jnt] stable pose [rad]
+      # DANGEROUS: MIT joint stiffness/damping gains. Incorrect kp or kd
+      # values may cause violent motion or equipment damage.
+      kp: [50.0, 50.0, 50.0, 50.0, 20.0, 20.0]
+      kd: [2.5, 2.5, 2.5, 2.5, 1.0, 1.0]
+
+    grip_cfg:
+      lim_pos: [0.0, 0.70]       # [pos] physical range for normalized [-1, 1] targets
+      lim_vel: 1.0               # [pos] gripper velocity limit
+      lim_eff: 1.0               # [pos] feed-forward effort written to jnt.eff
+      stable: 0.5                # [pos] stable gripper target, normalized
+
+  right:
+    ros_cfg:
+      namespace: right
+      subscribers:
+        state_topic: manip_state
+      publishers:
+        ctrl_topic: manip_ctrl
+
+    arm_cfg:
+      ctrl_mod: "mit"            # mit or jnt
+      lim_vel: 0.5               # [jnt] joint velocity limit [rad/s]
+      lim_acc: 50.0              # [jnt] joint acceleration limit [rad/s^2]
+      # DANGEROUS: MIT per-step position cap [rad]. A large value allows
+      # aggressive target jumps and may cause violent motion or equipment damage.
+      err_limit: 0.1
+      grav: [0.0, 0.0, -9.81]    # [mit/jnt] gravity vector [m/s^2]
+      stable_position: [0.0, -1.5, 3.0, 0.0, 0.0, 0.0]  # [mit/jnt] stable pose [rad]
+      # DANGEROUS: MIT joint stiffness/damping gains. Incorrect kp or kd
+      # values may cause violent motion or equipment damage.
+      kp: [50.0, 50.0, 50.0, 50.0, 20.0, 20.0]
+      kd: [2.5, 2.5, 2.5, 2.5, 1.0, 1.0]
+
+    grip_cfg:
+      lim_pos: [0.0, 0.70]       # [pos] physical range for normalized [-1, 1] targets
+      lim_vel: 1.0               # [pos] gripper velocity limit
+      lim_eff: 1.0               # [pos] feed-forward effort written to jnt.eff
+      stable: 0.5                # [pos] stable gripper target, normalized

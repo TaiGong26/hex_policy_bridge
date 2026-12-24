@@ -1,0 +1,54 @@
+################################################################
+# Copyright 2026 taigong26. All rights reserved.
+# Author: taigong26 thetaigon@qq.com
+# Date  : 2026-11-18
+################################################################
+
+from __future__ import annotations
+
+from ...pipeline.action import ActionWindow, ActionWindowParam
+from ...pipeline.observation import (
+    PrimaryAssembler,
+    PrimaryAssemblerParam,
+)
+from ...utils import DataInterface, time_util
+from .. import DualManipPolicyClient
+
+
+def main():
+    """Run the node until it reaches the terminal state.
+
+    """
+    ros_interface = DataInterface(name="dual_manip_policy_client")
+    params = ros_interface.get_client_param()
+    logger = ros_interface.getlogger()
+
+    observation = PrimaryAssembler(
+        params=PrimaryAssemblerParam(
+            now_fn=ros_interface.get_nowstamp_ns,
+            logger=logger,
+            primary_camera="overhead",
+            camera_sync_tolerance_ns=int(
+                params["camera_sync_tolerance_ms"] * time_util.NS_PER_MS),
+        ))
+    action = ActionWindow(
+        params=ActionWindowParam(
+            now_fn=ros_interface.get_nowstamp_ns,
+            state_match_tolerance_ns=int(
+                params["state_match_tolerance"] * time_util.NS_PER_MS),
+            logger=logger,
+        ))
+    client = DualManipPolicyClient(
+        ros_interface=ros_interface,
+        observation=observation,
+        action=action,
+    )
+
+    try:
+        client.start()
+        client.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        client.shutdown()
+
